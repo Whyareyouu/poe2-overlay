@@ -31,8 +31,11 @@ const cold = "pseudo.pseudo_total_cold_resistance";
 
 test("Vile Robe has per-stat and combined totals plus mod counts", () => {
   const rows = sample.filters.filter((f) => f.tag === "pseudo");
-  expect(rows.every((f) => !f.enabled)).toBe(true);
+  expect(rows.filter((f) => f.enabled).map((f) => f.label)).toEqual([
+    "Σ 46 to Spirit",
+  ]);
   expect(Object.fromEntries(rows.map((f) => [f.id, f.min]))).toEqual({
+    "sum:# to Spirit": 46,
     "pseudo.pseudo_total_intelligence": 6,
     "pseudo.pseudo_total_attributes": 6,
     [fire]: 27,

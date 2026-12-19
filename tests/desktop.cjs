@@ -27,6 +27,7 @@ app
       opacity: 1,
       league: "Standard",
       item: "Alt+E",
+      advancedCopy: true,
       scan: "Alt+R",
       currency: "Auto",
       ritual: true,
@@ -133,7 +134,13 @@ app
             name: "Cursecarver",
             typeLine: "Acrid Wand",
             ilvl: 75 + i,
-            explicitMods: ["16% increased Cast Speed", "38% more Spell Damage"],
+            explicitMods: [
+              {
+                description: "16% increased Cast Speed",
+                mods: [{ tier: "S3" }],
+              },
+              "38% more Spell Damage",
+            ],
           },
           listing: {
             account: { name: "Example#000" + i },
@@ -179,6 +186,12 @@ app
           "document.querySelector('section [aria-expanded]').click()",
         );
         await new Promise((resolve) => setTimeout(resolve, 80));
+        assert.equal(
+          await w.webContents.executeJavaScript(
+            "document.querySelector('section [data-side=S]').innerText",
+          ),
+          "S3",
+        );
         assert.ok(
           await w.webContents.executeJavaScript(
             "document.body.innerText.includes('Cursecarver Acrid Wand')",
@@ -281,12 +294,19 @@ Energy Shield: 603 (augmented)
 --------
 Item Level: 81
 --------
-132% increased Energy Shield
-+46 to Spirit
-+6 to Intelligence
+{ Prefix Modifier "Pure" (Tier: 1) }
+108(101-110)% increased Energy Shield
+{ Prefix Modifier "Spirited" (Tier: 1) }
++46(45-50) to Spirit
+{ Suffix Modifier "of the Pupil" (Tier: 8) }
++6(5-8) to Intelligence
+{ Suffix Modifier "of Fire" (Tier: 4) }
 +27% to Fire Resistance
+{ Suffix Modifier "of Cold" (Tier: 3) }
 +31% to Cold Resistance
-+15 to maximum Energy Shield (crafted)`,
+{ Crafted Prefix Modifier "Hybrid" (Tier: 4) }
++15 to maximum Energy Shield
+24% increased Energy Shield`,
     });
     const run = async (js) => {
       const result = await w.webContents.executeJavaScript(js);
@@ -299,13 +319,28 @@ Item Level: 81
         `[...document.querySelectorAll("article button")].find(b => b.textContent.includes("${label}")).click()`,
       );
     await toggle("Exact Match");
+    assert.equal(
+      await run('document.querySelector("[data-side=P]").textContent'),
+      "P1",
+    );
+    assert.equal(
+      await run('document.querySelector("[data-side=S]").textContent'),
+      "S8",
+    );
+    assert.ok(
+      await run(
+        `!!document.querySelector('input[aria-label="Σ 46 to Spirit min"]')`,
+      ),
+    );
     await toggle("58% total Elemental Resistance");
     await toggle("6 total to Attributes");
     await run(
       `document.querySelector('[data-kind="total"]').parentElement.scrollTop = 10000`,
     );
     await w.webContents.capturePage();
-    await run("new Promise(resolve => requestAnimationFrame(() => resolve(true)))");
+    await run(
+      "new Promise(resolve => requestAnimationFrame(() => resolve(true)))",
+    );
     writeFileSync(
       join(dir, "totals.png"),
       (await w.webContents.capturePage()).toPNG(),
@@ -313,12 +348,12 @@ Item Level: 81
     await toggle("Суммарные фильтры");
     assert.equal(
       await run('document.querySelectorAll("[data-kind=total]").length'),
-      2,
+      3,
     );
     await toggle("Суммарные фильтры");
     assert.equal(
       await run('document.querySelectorAll("[data-kind=total]").length'),
-      7,
+      8,
     );
     await run("document.querySelector('footer button').click()");
     assert.deepEqual(

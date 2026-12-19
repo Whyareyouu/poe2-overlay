@@ -125,7 +125,7 @@
 .line[data-kind="total"] {
   color: #ead9b9;
 }
-.line[data-kind="total"][data-on="true"] .label span {
+.line[data-kind="total"][data-on="true"] .statText {
   color: #ffe2a5;
   background: #d29b4229;
 }
@@ -134,10 +134,10 @@
   border-top: 1px solid #544733;
   padding-top: 7px;
 }
-.line[data-on="false"] .label {
+.line[data-on="false"] .statText {
   opacity: 0.57;
 }
-.line[data-on="true"] .label span {
+.line[data-on="true"] .statText {
   background: #ffffff12;
 }
 .line .label {
@@ -146,7 +146,41 @@
     serif;
   letter-spacing: 0.018em;
   position: relative;
-  padding: 3px 12px 3px 40px;
+  padding: 3px 6px 3px 20px;
+}
+.tiers {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  font: 600 12px "Segoe UI";
+  font-variant-numeric: tabular-nums;
+  color: #bfb299;
+}
+.label .tiers {
+  max-width: 90px;
+  margin-right: auto;
+}
+.label .tiers + .statText {
+  margin-right: auto;
+}
+.tiers [data-side="P"] {
+  color: #ff8473;
+}
+.tiers [data-side="S"] {
+  color: #71beff;
+}
+.tiers span + span::before {
+  content: "+";
+  color: #c6bda8;
+  margin-inline: 2px;
+}
+.roll {
+  font: 12px "Segoe UI";
+  color: #d9aa67;
+}
+.modLine {
+  display: flex;
+  gap: 8px;
 }
 .label small {
   font: 12px "Segoe UI";

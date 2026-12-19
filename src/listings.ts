@@ -2,7 +2,8 @@ import { loosen, modifier, plainText, type Filter, type Parsed } from "./item";
 import type { Book } from "./price";
 import { overlaps, totals } from "./totals";
 
-type Mod = string | { description: string; hash?: string };
+type Mod =
+  string | { description: string; hash?: string; mods?: { tier?: string }[] };
 type TradeItem = {
   ilvl?: number;
   name?: string;
@@ -64,6 +65,10 @@ export function similar(filters: Filter[]) {
       1;
   const selected = new Set(primary);
   for (const f of extra) {
+    if (f.sumIds && selected.size < 3) selected.add(f);
+  }
+  if (combine && selected.size < 3) selected.add(elemental);
+  for (const f of extra) {
     if (selected.size === 3) break;
     selected.add(combine && overlaps(f, elemental) ? elemental : f);
   }
@@ -116,6 +121,7 @@ const propertyId: Record<string, string> = {
 function stats(item: TradeItem) {
   const values = new Map<string, number>();
   const lines: string[] = [];
+  const tiers = new Map<number, string[]>();
   const modsForTotals: Filter[] = [];
   for (const id of [...mainStats, "edps", "pdps", "aps", "crit"]) {
     const n = item.extended?.[id];
@@ -146,6 +152,14 @@ function stats(item: TradeItem) {
       const description = typeof m === "string" ? m : m?.description;
       if (typeof description !== "string") continue;
       const line = plainText(description);
+      if (typeof m !== "string" && Array.isArray(m.mods)) {
+        const labels = m.mods.flatMap((mod) =>
+          typeof mod?.tier === "string" && /^[PS]\d+$/.test(mod.tier)
+            ? [mod.tier]
+            : [],
+        );
+        if (labels.length) tiers.set(lines.length, labels);
+      }
       lines.push(line);
       const f = modifier(line, tag);
       modsForTotals.push(f);
@@ -153,11 +167,14 @@ function stats(item: TradeItem) {
         typeof m !== "string" && typeof m.hash === "string"
           ? m.hash.replace(/^stat\./, "")
           : f.id;
-      if (id && f.min != null) values.set(id, f.min);
+      if (id && f.min != null) {
+        values.set(id, f.min);
+        if (f.variant) values.set(f.id, f.min);
+      }
     }
   }
   for (const f of totals(modsForTotals)) values.set(f.id, f.min!);
-  return { values, lines };
+  return { values, lines, tiers };
 }
 
 export function compare(
@@ -177,6 +194,7 @@ export function compare(
       : [];
   });
   const prices: number[] = [];
+  const combined = rows.filter((f) => f.enabled && f.sumIds);
   const offers = [];
   for (const entry of result.listings) {
     const price = entry?.listing?.price;
@@ -188,7 +206,18 @@ export function compare(
       !entry.item
     )
       continue;
-    const { values, lines } = stats(entry.item);
+    const { values, lines, tiers } = stats(entry.item);
+    if (
+      combined.some((f) => {
+        const n = values.get(f.id);
+        return (
+          n == null ||
+          (f.min != null && n < f.min) ||
+          (f.max != null && n > f.max)
+        );
+      })
+    )
+      continue;
     const differences = targets.flatMap(({ id, n }) => {
       const other = values.get(id);
       return other == null ? [] : [(other - n) / Math.abs(n)];
@@ -207,6 +236,7 @@ export function compare(
       price,
       delta,
       lines,
+      tiers,
       quality: values.get("quality"),
       ilvl: typeof entry.item.ilvl === "number" ? entry.item.ilvl : undefined,
       account:

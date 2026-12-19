@@ -8,6 +8,7 @@ export type Bounds = {
 };
 export const defaults = {
   item: "Alt+E",
+  advancedCopy: true,
   scan: "Alt+R",
   league: "",
   currency: "Auto",

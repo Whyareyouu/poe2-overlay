@@ -49,7 +49,7 @@ func TestScanConflictKeepsItemHotkey(t *testing.T) {
 }
 
 func TestChords(t *testing.T) {
-	for _, s := range []string{"E", "Ctrl+C", "F12", "Alt+Alt+R", "Foo+A", "Ctrl+!!!"} {
+	for _, s := range []string{"E", "Ctrl+C", "Alt+Ctrl+C", "F12", "Alt+Alt+R", "Foo+A", "Ctrl+!!!"} {
 		if _, e := parse(s); e == nil {
 			t.Error(s)
 		}
@@ -58,6 +58,20 @@ func TestChords(t *testing.T) {
 	b, _ := parse("alt+ctrl+q")
 	if a != b || a.key != 'Q' || a.mods != 3 {
 		t.Fatal(a, b)
+	}
+}
+
+func TestCopyKeys(t *testing.T) {
+	for advanced, want := range map[bool][]uint16{true: {0x1d, 0x38, 0x2e}, false: {0x1d, 0x2e}} {
+		keys := copyKeys(advanced)
+		if len(keys) != len(want) {
+			t.Fatal(keys)
+		}
+		for i, k := range keys {
+			if k.Ki.WScan != want[i] || k.Ki.DwFlags != 8 {
+				t.Fatal(k)
+			}
+		}
 	}
 }
 

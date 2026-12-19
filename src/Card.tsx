@@ -23,6 +23,7 @@ import {
   type Comparison,
 } from "./listings";
 import { Offers } from "./Offers";
+import { Tiers } from "./Tiers";
 import { editFilter } from "./totals";
 import { age, money, quote } from "./price";
 import type { Panel } from "./model";
@@ -56,16 +57,23 @@ function Row({
         title={
           f.label.startsWith("≈ ")
             ? "Число модификаторов приблизительное. Один модификатор может занимать несколько строк."
-            : f.id || "Нет однозначного фильтра Trade"
+            : f.sumIds
+              ? "Сумма одноимённых свойств. Подходят разные варианты Trade."
+              : f.detail || f.id || "Нет однозначного фильтра Trade"
         }
       >
-        <small>{f.roll != null ? f.roll + "%" : f.enabled ? "◆" : "◇"}</small>
-        <span>{f.label}</span>
+        <small>{f.enabled ? "◆" : "◇"}</small>
+        {f.tiers?.length ? <Tiers labels={f.tiers} /> : null}
+        <span className={s.statText}>{f.label}</span>
+        {f.roll != null && <span className={s.roll}>{f.roll}%</span>}
       </button>
       <div className={s.inputs}>
         {!f.id ? (
           "—"
-        ) : f.alternatives && f.alternatives.length > 1 && !f.enabled ? (
+        ) : !f.variant &&
+          f.alternatives &&
+          f.alternatives.length > 1 &&
+          !f.enabled ? (
           <select
             aria-label={"Вариант " + f.label}
             value=""

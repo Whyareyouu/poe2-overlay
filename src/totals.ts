@@ -34,6 +34,28 @@ export function totals(mods: Filter[]): Filter[] {
     }
   }
   const result: Filter[] = [];
+  function tiersFor(sources: Filter[]) {
+    return sources.flatMap((f) => f.tiers ?? []);
+  }
+  for (const variant of new Set(mods.map((f) => f.variant))) {
+    if (!variant) continue;
+    const sources = mods.filter((f) => f.variant === variant);
+    const min = Number(
+      sources.reduce((sum, f) => sum + (f.min ?? 0), 0).toFixed(3),
+    );
+    const sumIds = [...new Set(sources.flatMap((f) => f.alternatives ?? []))];
+    result.push({
+      group: "stat",
+      tag: "pseudo",
+      id: "sum:" + variant,
+      sumIds,
+      parts: sources[0].parts,
+      min,
+      tiers: tiersFor(sources),
+      label: "Σ " + variant.replace("#", String(min)),
+      enabled: true,
+    });
+  }
   function total(key: string, parts: string[]) {
     const id = "pseudo.pseudo_total_" + key;
     const template = pseudo.get(id);
@@ -47,6 +69,9 @@ export function totals(mods: Filter[]): Filter[] {
       label,
       min,
       parts,
+      tiers: tiersFor(
+        mods.filter((f) => f.parts?.some((part) => parts.includes(part))),
+      ),
       enabled: false,
     });
   }

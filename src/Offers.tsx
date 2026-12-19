@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ChevronRight } from "lucide-react";
 import type { Comparison } from "./listings";
+import { Tiers } from "./Tiers";
 import s from "./card.module.css";
 
 function elapsed(indexed?: string) {
@@ -36,7 +37,10 @@ export function Offers({ offers }: Pick<Comparison, "offers">) {
         <span>На сайте</span>
       </div>
       {offers.map(
-        ({ price, delta, quality, ilvl, account, indexed, lines, name }, i) => {
+        (
+          { price, delta, quality, ilvl, account, indexed, lines, tiers, name },
+          i,
+        ) => {
           const percent = delta == null ? null : Math.round(delta * 100);
           return (
             <div key={i}>
@@ -70,7 +74,10 @@ export function Offers({ offers }: Pick<Comparison, "offers">) {
                 <div className={s.mods}>
                   <strong>{name}</strong>
                   {lines.map((l, j) => (
-                    <div key={j}>{l}</div>
+                    <div key={j} className={s.modLine}>
+                      {tiers.has(j) && <Tiers labels={tiers.get(j)!} />}
+                      {l}
+                    </div>
                   ))}
                 </div>
               )}

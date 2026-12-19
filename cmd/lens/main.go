@@ -14,7 +14,7 @@ import (
 )
 
 type command struct {
-	Visible                           bool
+	Visible, AdvancedCopy             bool
 	ID                                int
 	Op, Item, Scan, League, Key, Text string
 }
@@ -75,7 +75,13 @@ func main() {
 				h.buttons = pressedButtons()
 				emit("response", c.ID, nil, nil)
 			case "bind":
-				emit("response", c.ID, nil, h.configure(c.Item, c.Scan))
+				initial := h.keys[0].key == 0
+				err := h.configure(c.Item, c.Scan)
+				// On first bind the item hotkey can work even if scan conflicts.
+				if err == nil || initial {
+					h.advancedCopy = c.AdvancedCopy
+				}
+				emit("response", c.ID, nil, err)
 			case "book", "cache", "predict":
 				go func(c command) {
 					ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)

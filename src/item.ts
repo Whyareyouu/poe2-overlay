@@ -14,6 +14,10 @@ export type Filter = {
   tag?: string;
   alternatives?: string[];
   parts?: string[];
+  tiers?: string[];
+  detail?: string;
+  variant?: string;
+  sumIds?: string[];
 };
 export type Parsed = {
   name: string;
@@ -24,6 +28,7 @@ export type Parsed = {
   identified: boolean;
 };
 const byText = new Map<string, string[]>();
+const variants = new Map<string, string>();
 const key = (s: string) =>
   s.toLowerCase().replace(/\s+/g, " ").replace(/\+#/g, "#").trim();
 for (const stat of stats) {
@@ -31,6 +36,14 @@ for (const stat of stats) {
   const ids = byText.get(k) ?? [];
   if (!ids.includes(stat.id)) ids.push(stat.id);
   byText.set(k, ids);
+  // Option IDs (e.g. skills) are choices, not additive rolls.
+  if (
+    stat.id.startsWith("explicit.") &&
+    ids.length > 1 &&
+    ids.every((id) => !id.includes("|")) &&
+    stat.text.split("#").length === 2
+  )
+    variants.set(key(stat.text), stat.text);
 }
 const num = /[+-]?\d+(?:\.\d+)?/g;
 export function modifier(line: string, tag: string): Filter {
@@ -41,10 +54,12 @@ export function modifier(line: string, tag: string): Filter {
     /\([+-]?\d+(?:\.\d+)?-[+-]?\d+(?:\.\d+)?\)/g,
     "",
   );
-  let label = stripped.replace(
-    / (?:\((implicit|rune|enchant|desecrated|fractured|crafted|augmented)\))+$/,
-    "",
-  );
+  let label = stripped
+    .replace(/ — Unscalable Value$/i, "")
+    .replace(
+      / (?:\((implicit|rune|enchant|desecrated|fractured|crafted|augmented)\))+$/,
+      "",
+    );
   const neg = /^(Lose |.*\breduced )/i.test(label);
   if (neg)
     label = label
@@ -68,17 +83,58 @@ export function modifier(line: string, tag: string): Filter {
     roll = Math.round(
       (100 * (+range[1] - +range[2])) / (+range[3] - +range[2]),
     );
+  const variant =
+    value != null && ids?.length ? variants.get(template) : undefined;
   return {
-    label: line,
+    label: stripped,
+    detail: stripped !== line ? line : undefined,
     id: ids?.[0] ?? "",
     alternatives: ids,
     group: "stat",
     tag,
-    parts: partsFor(template),
+    variant,
+    parts: partsFor(template) ?? (variant ? [variant] : undefined),
     min: value,
     roll,
-    enabled: !!ids && ids.length === 1,
+    enabled: !!ids && ids.length === 1 && !variant,
   };
+}
+
+function modHeader(line: string) {
+  const kind = line
+    .match(
+      /^\{\s*(Implicit|Rune|Augment|Enchant|Crafted|Desecrated|Fractured)\b/i,
+    )?.[1]
+    .toLowerCase();
+  const tag = kind === "augment" ? "rune" : (kind ?? "explicit");
+  const side = line.match(/\b(Prefix|Suffix) Modifier/i)?.[1][0].toUpperCase();
+  const tier = line.match(/\bTier:\s*(\d+)/i)?.[1] ?? "";
+  return { tag, tiers: side ? [side + tier] : undefined };
+}
+
+function appendMod(mods: Filter[], f: Filter) {
+  // Advanced copy splits a hybrid roll into separate affixes. Trade
+  // indexes their combined value under the same stat identifier.
+  if (!f.tiers || !f.id || f.min == null || f.label.match(num)?.length !== 1) {
+    mods.push(f);
+    return;
+  }
+  const prev = mods.find((m) => m.id === f.id && m.tag === f.tag && m.tiers);
+  if (!prev?.tiers || prev.min == null) {
+    mods.push(f);
+    return;
+  }
+  const sum = Number((prev.min + f.min).toFixed(3));
+  prev.detail = [prev.detail ?? prev.label, f.detail ?? f.label].join("\n");
+  prev.min = sum;
+  prev.label = prev.label.replace(
+    num,
+    (n) =>
+      (n.startsWith("+") && sum >= 0 ? "+" : "") +
+      (/\breduced\b|^Lose /i.test(prev.label) ? Math.abs(sum) : sum),
+  );
+  prev.tiers.push(...f.tiers);
+  prev.roll = undefined;
 }
 const mean = (ranges?: ItemDamageRange[]) =>
   ranges?.reduce(
@@ -204,9 +260,18 @@ export function parse(text: string): Parsed {
     field(eq, id, label, v, true);
   if (item.identified) {
     const known = new Set(item.affixes);
-    for (const line of input.split("\n")) {
+    let header: ReturnType<typeof modHeader> | undefined;
+    const mods: Filter[] = [];
+    for (const rawLine of input.split("\n")) {
+      const line = rawLine.trim();
+      if (line.startsWith("---")) header = undefined;
+      if (line.startsWith("{") && line.endsWith("}")) {
+        header = modHeader(line);
+        continue;
+      }
       if (
         !line ||
+        line.startsWith("(") ||
         /^(-{3}|Note:|Item |Rarity:|Stack Size:|Corrupted$|Mirrored$|Quality:|Requirements:|Sockets:|Waystone Tier:)/.test(
           line,
         )
@@ -215,21 +280,25 @@ export function parse(text: string): Parsed {
       const tag =
         line.match(
           / \((implicit|rune|enchant|desecrated|crafted|fractured)\)$/,
-        )?.[1] ?? (line.startsWith("Grants Skill:") ? "skill" : "explicit");
+        )?.[1] ??
+        (line.startsWith("Grants Skill:")
+          ? "skill"
+          : (header?.tag ?? "explicit"));
       if (names.includes(line)) continue;
       const f = modifier(line, tag);
+      f.tiers = header?.tiers?.slice();
       if (
         f.id ||
+        header?.tiers ||
         tag !== "explicit" ||
         (known.has(line) &&
           /\d/.test(line) &&
           !line.includes(":") &&
           rarity !== "Currency")
       )
-        filters.push(f);
+        appendMod(mods, f);
     }
-    const mods = filters.filter((f) => f.group === "stat");
-    filters.push(...totals(mods), ...modCounts(mods, rarity, input));
+    filters.push(...mods, ...totals(mods), ...modCounts(mods, rarity, input));
   }
   if (["Rare", "Magic", "Unique", "Normal"].includes(rarity))
     option(
@@ -264,10 +333,11 @@ export function loosen(filters: Filter[], broad: boolean) {
 export function tradeQuery(filters: Filter[]) {
   const grouped: Record<string, { filters: Record<string, unknown> }> = {};
   const mods: object[] = [];
+  const groups: object[] = [{ type: "and", filters: mods }];
   const query: Record<string, unknown> = {
     status: { option: "available" },
     filters: grouped,
-    stats: [{ type: "and", filters: mods }],
+    stats: groups,
   };
   for (const f of filters) {
     if (!f.enabled || !f.id) continue;
@@ -281,7 +351,22 @@ export function tradeQuery(filters: Filter[]) {
       f.option !== undefined
         ? { option: f.option }
         : { min: f.min, max: f.max };
-    if (f.group === "stat") mods.push({ id: f.id, value, disabled: false });
+    const aliases = f.sumIds ?? (f.variant ? f.alternatives : undefined);
+    if (aliases?.length) {
+      // Different bases use mutually exclusive IDs. Across several sources
+      // request candidates, then check the actual sum in compare().
+      const sources = new Set(aliases.map((id) => id.split(".")[0])).size;
+      const limit =
+        sources > 1
+          ? { min: f.min != null && f.min > 0 ? f.min / sources : undefined }
+          : value;
+      groups.push({
+        type: "count",
+        value: { min: 1 },
+        filters: aliases.map((id) => ({ id, value: limit, disabled: false })),
+      });
+    } else if (f.group === "stat")
+      mods.push({ id: f.id, value, disabled: false });
     else (grouped[f.group] ??= { filters: {} }).filters[f.id] = value;
   }
   grouped.trade_filters = { filters: { collapse: { option: "true" } } };

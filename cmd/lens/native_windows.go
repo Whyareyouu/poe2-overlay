@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -57,20 +58,21 @@ func parse(s string) (chord, error) {
 	} else {
 		return k, bad
 	}
-	if k.key == 'C' && k.mods == 2 {
+	if k.key == 'C' && (k.mods == 2 || k.mods == 3) {
 		return k, bad
 	}
 	return k, nil
 }
 
 type hotkeys struct {
-	visible    bool
-	copying    atomic.Bool
-	buttons    uint8
-	keys       [2]chord
-	bound      [2]bool
-	last       win.HWND
-	generation atomic.Uint64
+	advancedCopy bool
+	visible      bool
+	copying      atomic.Bool
+	buttons      uint8
+	keys         [2]chord
+	bound        [2]bool
+	last         win.HWND
+	generation   atomic.Uint64
 }
 
 func (h *hotkeys) release() {
@@ -229,13 +231,14 @@ func (h *hotkeys) tick() {
 		ticket := h.generation.Add(1)
 		switch msg.WParam {
 		case 1:
+			advanced := h.advancedCopy
 			emit("checking", 0, map[string]any{"bounds": b}, nil)
 			go func() {
 				defer h.copying.Store(false)
 				// OpenClipboard and CloseClipboard must run on the same thread.
 				runtime.LockOSThread()
 				defer runtime.UnlockOSThread()
-				text, err := copyItem(w, func() bool { return ticket == h.generation.Load() })
+				text, err := copyItem(w, advanced, func() bool { return ticket == h.generation.Load() })
 				if ticket == h.generation.Load() {
 					emit("item", 0, map[string]any{"bounds": b, "text": text}, err)
 				}
@@ -262,7 +265,7 @@ func (h *hotkeys) tick() {
 func itemText(raw string) (string, error) {
 	text := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(raw), "\ufeff"))
 	if !(strings.HasPrefix(text, "Item Class:") || strings.HasPrefix(text, "Rarity:")) || !strings.Contains(text, "Rarity:") || !strings.Contains(text, "--------") {
-		return "", errors.New("Не получено описание вещи. Проверьте Ctrl+C на предмете и английский язык игры.")
+		return "", errors.New("Не получено описание вещи. Проверьте копирование предмета и английский язык игры.")
 	}
 	return text, nil
 }
@@ -271,31 +274,40 @@ func allowedOwner(ownerPID, gamePID uint32, hasOwner bool) bool {
 	return gamePID != 0 && (!hasOwner || ownerPID == gamePID)
 }
 
-// Physical Ctrl+C. Keep the keys down across a frame and always release them.
-func sendCopy() bool {
-	var keys [2]win.KEYBD_INPUT
-	for i, scan := range []uint16{0x1d, 0x2e} {
+func copyKeys(advanced bool) []win.KEYBD_INPUT {
+	scans := []uint16{0x1d, 0x2e} // Ctrl+C
+	if advanced {
+		scans = []uint16{0x1d, 0x38, 0x2e} // Ctrl+Alt+C
+	}
+	keys := make([]win.KEYBD_INPUT, len(scans))
+	for i, scan := range scans {
 		keys[i].Type = 1
 		keys[i].Ki.WScan = scan
 		keys[i].Ki.DwFlags = 8 // KEYEVENTF_SCANCODE
 	}
+	return keys
+}
+
+// Release only the keys Windows accepted, in reverse order.
+func sendCopy(advanced bool) bool {
+	keys := copyKeys(advanced)
 	size := int32(unsafe.Sizeof(keys[0]))
-	sent := win.SendInput(2, unsafe.Pointer(&keys[0]), size)
+	sent := win.SendInput(uint32(len(keys)), unsafe.Pointer(&keys[0]), size)
 	if sent == 0 {
 		return false
 	}
-	if sent == 2 {
+	if int(sent) == len(keys) {
 		time.Sleep(40 * time.Millisecond)
-		keys[0], keys[1] = keys[1], keys[0]
 	}
-	for i := range keys {
+	slices.Reverse(keys[:sent])
+	for i := range keys[:sent] {
 		keys[i].Ki.DwFlags |= 2
 	}
-	return win.SendInput(sent, unsafe.Pointer(&keys[0]), size) == sent && sent == 2
+	return win.SendInput(sent, unsafe.Pointer(&keys[0]), size) == sent && int(sent) == len(keys)
 }
 
 // Poll only metadata. Read the new clipboard text once while the game has focus.
-func copyItem(w win.HWND, active func() bool) (string, error) {
+func copyItem(w win.HWND, advanced bool, active func() bool) (string, error) {
 	focus := errors.New("Игра потеряла фокус. Повторите проверку в окне PoE 2.")
 	deadline := time.Now().Add(3 * time.Second)
 	for down(18) || down(16) || down(17) {
@@ -312,8 +324,8 @@ func copyItem(w win.HWND, active func() bool) (string, error) {
 		return "", focus
 	}
 	prior, _, _ := sequence.Call()
-	if !sendCopy() {
-		return "", errors.New("Windows не передала Ctrl+C. Проверьте, что игра и оверлей запущены с одинаковыми правами.")
+	if !sendCopy(advanced) {
+		return "", errors.New("Windows не передала команду копирования. Проверьте, что игра и оверлей запущены с одинаковыми правами.")
 	}
 	deadline = time.Now().Add(1500 * time.Millisecond)
 	changed := false
@@ -353,5 +365,8 @@ func copyItem(w win.HWND, active func() bool) (string, error) {
 	if changed {
 		return "", errors.New("Буфер обмена занят другой программой.")
 	}
-	return "", errors.New("PoE 2 не обновила буфер. Проверьте, копируется ли этот предмет вручную через Ctrl+C.")
+	if advanced {
+		return "", errors.New("PoE 2 не обновила буфер. Проверьте Ctrl+Alt+C или отключите копирование тиров в настройках.")
+	}
+	return "", errors.New("PoE 2 не обновила буфер. Проверьте Ctrl+C на предмете.")
 }
