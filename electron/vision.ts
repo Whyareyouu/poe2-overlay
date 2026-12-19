@@ -153,15 +153,72 @@ export function grid(cv:CV,frame:Mat,ref:References,left:number,top:number,cols:
  for(const box of boxes)if(box.on)hits.push({x:(box.x+step/2)/frame.cols,y:(box.y+step*.16)/frame.rows,count:0,name:''})
  return hits
 }
+// The opposite orange corners bound an entire unique, even when it occupies several slots.
+function ornament(file:string,opposite:boolean){
+ const img=read(file)
+ const points:{x:number,y:number,v:number}[]=[]
+ for(let j=0;j<img.height;j+=2)for(let i=0;i<img.width;i+=2){
+ const n=(j*img.width+i)*4
+ if(img.data[n+3]<120)continue
+ points.push({x:Math.round((i-(opposite?img.width:0))*.9),y:Math.round((j-(opposite?img.height:0))*.9),v:img.data[n]})
+ }
+ const mean=points.reduce((s,p)=>s+p.v,0)/points.length
+ let norm=0
+ for(const p of points){p.v-=mean;norm+=p.v*p.v}
+ return (data:Uint8Array,width:number,x:number,y:number)=>{
+ let sum=0,sq=0,dot=0
+ for(const p of points){
+ const v=data[4*((y+p.y)*width+x+p.x)]
+ sum+=v;sq+=v*v;dot+=p.v*v
+ }
+ return dot/Math.sqrt(norm*Math.max(1,sq-sum*sum/points.length))
+ }
+}
+function seer(cv:CV,frame:Mat,dir:string,ref:References){
+ const left=ornament(join(dir,'left.png'),false),right=ornament(join(dir,'right.png'),true)
+ const rgba=frame.data,width=frame.cols
+ const found:{x:number,y:number,w:number,h:number,score:number}[]=[]
+ for(let y=40;y<frame.rows-70;y++)for(let x=5;x<width-70;x++){
+ const i=4*(y*width+x)
+ if(rgba[i]<110||rgba[i]<rgba[i+1]*1.3||rgba[i+1]<rgba[i+2]*1.25||rgba[i+4]<85||rgba[i+width*4]<85)continue
+ const a=left(rgba,width,x,y)
+ if(a<.63)continue
+ for(let w=1;w<=2;w++)for(let h=1;h<=4;h++){
+ const endX=Math.round(x+w*cell),endY=Math.round(y+h*cell)
+ if(endX>=width-6||endY>=frame.rows-6)continue
+ let b=0
+ for(let dx=-4;dx<=4;dx++)for(let dy=-4;dy<=4;dy++)b=Math.max(b,right(rgba,width,endX+dx,endY+dy))
+ if(b>.60)found.push({x,y,w,h,score:a+b})
+ }
+ }
+ // Reject isolated inventory items and corners belonging to different grids.
+ const aligned=(v:number)=>Math.abs(v-Math.round(v/cell)*cell)<5
+ const accepted:typeof found=[]
+ for(const f of found.sort((a,b)=>b.score-a.score)){
+ if(accepted.some(g=>Math.abs(g.x-f.x)<32&&Math.abs(g.y-f.y)<32))continue
+ if(!found.some(g=>aligned(g.x-f.x)&&aligned(g.y-f.y)&&Math.hypot(g.x-f.x,g.y-f.y)>50&&Math.abs(g.x-f.x)<cell*12&&Math.abs(g.y-f.y)<cell*10))continue
+ accepted.push(f)
+ }
+ return accepted.map(({x,y,w,h})=>{
+ const result=grid(cv,frame,ref,x,y,w,h,true)
+ const hit=result.find(r=>r.name&&Math.abs(r.x*width-(x+cell*w/2))<5&&Math.abs(r.y*frame.rows-y)<25)
+ return hit??{name:'',count:0,x:(x+w*cell/2)/width,y:(y+12)/frame.rows}
+ })
+}
 export async function scan(image:Buffer,dir:string,settings:Settings,ref:References){
  const cv=await cvModule
  const src=mat(cv,PNG.sync.read(image)),frame=new cv.Mat(),gray=new cv.Mat()
  try{
  cv.resize(src,frame,new cv.Size(Math.round(src.cols*1440/src.rows),1440),0,0,cv.INTER_LINEAR)
  cv.cvtColor(frame,gray,cv.COLOR_RGBA2GRAY)
- if(settings.ritual){
+ if(settings.ritual||settings.seer){
  const a=anchor(cv,gray,join(dir,'ritual.png'),1061,.69)
+ if(a&&!settings.ritual)return {title:'',hits:[] as Hit[]}
  if(a)return {title:'Ritual Favours',hits:grid(cv,frame,ref,a.x-30,a.y-705,12,10)}
+ }
+ if(settings.seer){
+ const hits=seer(cv,frame,dir,ref)
+ if(hits.length>=2)return {title:'Nameless Seer',hits}
  }
  return {title:'',hits:[] as Hit[]}
  }finally{src.delete();frame.delete();gray.delete()}
