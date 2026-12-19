@@ -1,4 +1,4 @@
-import {app,BrowserWindow,Tray,nativeImage,Menu,screen,ipcMain,dialog} from 'electron'
+import {app,shell,BrowserWindow,Tray,nativeImage,Menu,screen,ipcMain,dialog} from 'electron'
 import path from 'node:path'
 import {backend} from './backend'
 import {defaults,type Panel,type Bounds} from '../src/model'
@@ -60,7 +60,30 @@ function show(p:Panel,b?:Bounds){
 }
 function message(text:string,b?:Bounds){show({mode:'message',text,settings},b)}
 function warn(text:string){if(!quitting)dialog.showErrorBox('Wraeclast Lens',text)}
+let apiKey=''
+function evaluate(text:string,b:Bounds){
+ const token=revision
+ const estimating=!!(apiKey&&book&&text.includes('Rarity: Rare'))
+ const p:Panel={mode:'item',text,settings,estimating,revision:token}
+ show(p,b)
+ if(estimating)go.call<import('../src/price').Estimate>('predict',{key:apiKey,text,league:book!.League})
+ .then(estimate=>{if(token===revision)panel(overlay,{...p,estimating:false,estimate})})
+ .catch(e=>{if(token===revision)panel(overlay,{...p,estimating:false,predictionError:e.message})})
+}
+let trade:BrowserWindow|undefined
 function launch(){
+ ipcMain.on('trade',(event,url:string,external:boolean)=>{
+ if(event.sender!==overlay.webContents||typeof url!=='string'||!url.startsWith('https://www.pathofexile.com/trade2/search/poe2/'))return
+ if(external){void shell.openExternal(url);return}
+ trade?.close()
+ const w=trade=new BrowserWindow({width:1060,height:800,autoHideMenuBar:true,alwaysOnTop:true,webPreferences:{partition:'persist:trade',nodeIntegration:false,contextIsolation:true,sandbox:true}})
+ w.webContents.session.setPermissionRequestHandler((_w,_p,cb)=>cb(false))
+ w.webContents.setWindowOpenHandler(()=>({action:'deny'}))
+ w.webContents.on('will-navigate',(e,dest)=>{if(!dest.startsWith('https://www.pathofexile.com/'))e.preventDefault()})
+ w.webContents.on('before-input-event',(_,input)=>{if(input.key==='Escape')w.close()})
+ w.once('closed',()=>{if(trade===w)trade=undefined})
+ void w.loadURL(url).catch(()=>{if(!w.isDestroyed()){w.close();void shell.openExternal(url)}})
+ })
  ipcMain.on('ready',e=>{
  const w=BrowserWindow.fromWebContents(e.sender)
  if(!w||![preferences,overlay].includes(w))return
@@ -72,17 +95,18 @@ function launch(){
  ipcMain.on('settings',showSettings)
  preferences=windowFor(false)
  overlay=windowFor(true)
+ overlay.setContentProtection(true)
  const icon=nativeImage.createFromPath(path.join(__dirname,'../dist/lens.png'))
  tray=new Tray(icon.resize({width:24,height:24}))
  tray.setToolTip('Wraeclast Lens')
  tray.setContextMenu(Menu.buildFromTemplate([{label:'Настройки',click:showSettings},{label:'Выход',click:()=>app.quit()}]))
  tray.on('click',showSettings)
  go=backend(path.join(resources,'lens.exe'),app.getPath('userData'),({kind,data,error})=>{
- if(kind==='focus'){if(!data)hide();return}
+ if(kind==='focus'){if(!data){hide();trade?.hide()};return}
  hide()
  if(kind==='warning'){warn(error);return}
  if(error||!data){message(error);return}
- if(kind==='item')show({mode:'item',text:data.text,settings},data.bounds)
+ if(kind==='item')evaluate(data.text,data.bounds)
  if(kind==='scan')message('Снимок получен',data.bounds)
  },warn)
  void refresh();setInterval(refresh,15*60*1000)
