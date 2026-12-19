@@ -3,7 +3,19 @@ import path from 'node:path'
 import {backend} from './backend'
 import {defaults,type Panel,type Bounds} from '../src/model'
 const resources=app.isPackaged?process.resourcesPath:path.join(__dirname,'..','bin')
+import type {Book} from '../src/price'
 const settings={...defaults}
+let book:Book|undefined,issue='',request=0
+async function refresh(){
+ const id=++request,league=settings.league
+ try{
+ if(!book){const cached=await go.call<Book|null>('cache',{league});if(id!==request)return;if(cached)book=cached}
+ const result=await go.call<Book>('book',{league})
+ if(id!==request)return
+ book=result;issue=result.Stale?'Scout недоступен. Цены из кеша.':''
+ }catch(e){if(id!==request)return;issue=String(e)}
+ if(preferences.isVisible())panel(preferences,{mode:'settings',text:'',settings})
+}
 let tray:Tray,preferences:BrowserWindow,overlay:BrowserWindow,go:ReturnType<typeof backend>
 let timer:NodeJS.Timeout|undefined,revision=0
 let quitting=false
@@ -11,7 +23,7 @@ const waiting=new Map<BrowserWindow,Panel>()
 const ready=new Set<BrowserWindow>()
 function panel(w:BrowserWindow,p:Panel){
 if(!ready.has(w)){waiting.set(w,p);return}
-w.webContents.send('panel',p)
+w.webContents.send('panel',{...p,book,issue})
 }
 function windowFor(hud:boolean){
  const w=new BrowserWindow({width:720,height:740,show:false,autoHideMenuBar:true,backgroundColor:hud?'#00000000':'#161614',transparent:hud,frame:!hud,resizable:!hud,skipTaskbar:hud,alwaysOnTop:hud,webPreferences:{preload:path.join(__dirname,'preload.cjs'),nodeIntegration:false,contextIsolation:true,sandbox:true}})
@@ -73,6 +85,7 @@ function launch(){
  if(kind==='item')show({mode:'item',text:data.text,settings},data.bounds)
  if(kind==='scan')message('Снимок получен',data.bounds)
  },warn)
+ void refresh();setInterval(refresh,15*60*1000)
  void go.call('bind',settings).catch(e=>warn(e.message))
  showSettings()
 }

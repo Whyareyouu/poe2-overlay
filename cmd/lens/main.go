@@ -2,9 +2,12 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
+	"poe2overlay/internal/market"
 	"runtime"
 	"sync"
 	"time"
@@ -44,6 +47,14 @@ func main() {
 			}
 		}
 	}()
+	dir := "."
+	if len(os.Args) > 1 {
+		dir = os.Args[1]
+	}
+	store, dbErr := market.Open(filepath.Join(dir, "market.sqlite"))
+	if dbErr == nil {
+		defer store.Close()
+	}
 	var h hotkeys
 	ticker := time.NewTicker(20 * time.Millisecond)
 	defer ticker.Stop()
@@ -57,6 +68,24 @@ func main() {
 			switch c.Op {
 			case "bind":
 				emit("response", c.ID, nil, h.configure(c.Item, c.Scan))
+			case "book", "cache", "predict":
+				go func(c command) {
+					ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+					defer cancel()
+					var value any
+					err := dbErr
+					if err == nil {
+						switch c.Op {
+						case "cache":
+							value = store.Cached(c.League)
+						case "book":
+							value, err = store.Refresh(ctx, c.League)
+						case "predict":
+							value, err = market.Predict(ctx, c.Key, c.Text, c.League)
+						}
+					}
+					emit("response", c.ID, value, err)
+				}(c)
 			default:
 				emit("response", c.ID, nil, fmt.Errorf("неизвестный запрос"))
 			}

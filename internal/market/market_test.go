@@ -1,0 +1,77 @@
+package market
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestBook(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch strings.TrimPrefix(r.URL.Path, "/api") {
+		case "":
+			fmt.Fprint(w, `[{"Value":"HC Temp","IsCurrent":true},{"Value":"Temp","IsCurrent":true}]`)
+		case "/Temp/ReferenceCurrencies":
+			fmt.Fprint(w, `[{"ApiId":"exalted","RelativePrice":1},{"ApiId":"divine","RelativePrice":300},{"ApiId":"chaos","RelativePrice":15}]`)
+		case "/Temp/Items/Categories":
+			fmt.Fprint(w, `{"CurrencyCategories":[{"ApiId":"a"}],"UniqueCategories":[{"ApiId":"u"}]}`)
+		case "/Temp/Currencies/ByCategory":
+			fmt.Fprint(w, `{"Items":[{"Text":"Orb","CurrentPrice":0.5},{"Text":"Missing"}],"Pages":1}`)
+		case "/Temp/Uniques/ByCategory":
+			fmt.Fprint(w, `{"Items":[{"Name":"Hat","Text":"Hat Mask","CurrentPrice":20}],"Pages":1}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	s, e := Open(":memory:")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer s.Close()
+	s.api = server.URL + "/api"
+	b, e := s.Refresh(t.Context(), "")
+	if e != nil || b.Prices["Hat"] != 20 || b.Prices["Orb"] != .5 || b.League != "Temp" || b.Stale {
+		t.Fatal(e, b)
+	}
+	if _, ok := b.Prices["Missing"]; ok {
+		t.Fatal("missing price")
+	}
+	if s.Cached("Other") != nil {
+		t.Fatal("leaked league")
+	}
+	b.Updated = time.Now().Add(-time.Hour).Unix()
+	if e := s.save("book/Temp", b); e != nil {
+		t.Fatal(e)
+	}
+	server.Close()
+	b, e = s.Refresh(t.Context(), "Temp")
+	if e != nil || !b.Stale || b.Prices["Orb"] != .5 {
+		t.Fatal(e, b)
+	}
+}
+func TestLive(t *testing.T) {
+	if os.Getenv("SCOUT_LIVE") != "1" {
+		t.Skip()
+	}
+	s, e := Open(":memory:")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer s.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	b, e := s.Refresh(ctx, "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Log(b.League, len(b.Prices), b.Rates, b.Prices["Headhunter"], b.Prices["Celestial Alloy"])
+	if b.Prices["Headhunter"] == 0 || b.Prices["Divine Orb"] == 0 {
+		t.Fatal("prices missing")
+	}
+}

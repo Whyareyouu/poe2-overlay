@@ -1,7 +1,7 @@
 export type Bounds={X:number,Y:number,Width:number,Height:number,MouseX:number,MouseY:number}
 export const defaults={item:'Alt+E',scan:'Alt+R',league:'',currency:'Auto',scale:1,opacity:0.97,seconds:20,floor:0,ritual:true,seer:true,expedition:true,startup:false}
 export type Settings=typeof defaults
-export type Panel={mode:'settings'|'item'|'message'|'scan',text:string,settings:Settings}
+export type Panel={mode:'settings'|'item'|'message'|'scan',text:string,settings:Settings,book?:import('./price').Book,issue?:string}
 export type Bridge={
  listen:(fn:(panel:Panel)=>void)=>void
  close:()=>void
