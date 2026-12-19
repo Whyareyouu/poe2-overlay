@@ -80,10 +80,13 @@ app
     let queries = 0,
       opened = 0,
       robes = 0;
+    let lastStats;
     ipcMain.on("trade", () => opened++);
     ipcMain.handle("listings", (_, token, league, body) => {
       queries++;
       assert.equal(league, "Standard");
+      lastStats = body.query.stats[0].filters;
+      if (token === 4) return { id: "totals", at: Date.now(), listings: [] };
       if (body.query.type === "Vile Robe") {
         robes++;
         const strict = body.query.stats[0].filters.length === 2;
@@ -171,9 +174,9 @@ app
           text.includes("Example#0000") && text.includes("В расчёте 10"),
           text,
         );
-        await checkDismiss("[aria-expanded]");
+        await checkDismiss("section [aria-expanded]");
         await w.webContents.executeJavaScript(
-          "document.querySelector('[aria-expanded]').click()",
+          "document.querySelector('section [aria-expanded]').click()",
         );
         await new Promise((resolve) => setTimeout(resolve, 80));
         assert.ok(
@@ -262,6 +265,87 @@ Item Level: 81
     writeFileSync(
       join(dir, "rare.png"),
       (await w.webContents.capturePage()).toPNG(),
+    );
+    w.webContents.send("panel", {
+      settings,
+      mode: "item",
+      book,
+      revision: 4,
+      text: `Item Class: Body Armours
+Rarity: Rare
+Dream Shroud
+Vile Robe
+--------
+Quality: +20% (augmented)
+Energy Shield: 603 (augmented)
+--------
+Item Level: 81
+--------
+132% increased Energy Shield
++46 to Spirit
++6 to Intelligence
++27% to Fire Resistance
++31% to Cold Resistance
++15 to maximum Energy Shield (crafted)`,
+    });
+    const run = async (js) => {
+      const result = await w.webContents.executeJavaScript(js);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return result;
+    };
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    const toggle = (label) =>
+      run(
+        `[...document.querySelectorAll("article button")].find(b => b.textContent.includes("${label}")).click()`,
+      );
+    await toggle("Exact Match");
+    await toggle("58% total Elemental Resistance");
+    await toggle("6 total to Attributes");
+    await run(
+      `document.querySelector('[data-kind="total"]').parentElement.scrollTop = 10000`,
+    );
+    await w.webContents.capturePage();
+    await run("new Promise(resolve => requestAnimationFrame(() => resolve(true)))");
+    writeFileSync(
+      join(dir, "totals.png"),
+      (await w.webContents.capturePage()).toPNG(),
+    );
+    await toggle("Суммарные фильтры");
+    assert.equal(
+      await run('document.querySelectorAll("[data-kind=total]").length'),
+      2,
+    );
+    await toggle("Суммарные фильтры");
+    assert.equal(
+      await run('document.querySelectorAll("[data-kind=total]").length'),
+      7,
+    );
+    await run("document.querySelector('footer button').click()");
+    assert.deepEqual(
+      lastStats
+        .filter((f) => f.id.startsWith("pseudo."))
+        .map((f) => [f.id, f.value.min]),
+      [
+        ["pseudo.pseudo_total_attributes", 6],
+        ["pseudo.pseudo_total_elemental_resistance", 58],
+      ],
+    );
+    assert.ok(
+      !lastStats.some((f) =>
+        [
+          "explicit.stat_3372524247",
+          "explicit.stat_4220027924",
+          "explicit.stat_328541901",
+        ].includes(f.id),
+      ),
+    );
+    await toggle("27% to Fire Resistance");
+    await run("document.querySelector('footer button').click()");
+    assert.ok(lastStats.some((f) => f.id === "explicit.stat_3372524247"));
+    assert.ok(
+      !lastStats.some(
+        (f) => f.id === "pseudo.pseudo_total_elemental_resistance",
+      ),
     );
     w.webContents.send("panel", {
       settings,

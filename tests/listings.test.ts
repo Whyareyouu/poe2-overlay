@@ -44,6 +44,7 @@ function offer(amount: number, currency = "exalted", scale = 1): Listing {
           description: "+" + 100 * scale + " to maximum Life",
         },
         "+" + 30 * scale + "% to [Resistances|Fire Resistance]",
+        "+" + 40 * scale + "% to [Resistances|Lightning Resistance]",
       ],
     },
   };
@@ -62,7 +63,15 @@ test("similar keeps the base, rarity and three broad numeric filters", () => {
   });
   expect(
     filters.filter((f) => f.enabled && f.group === "stat").map((f) => f.min),
-  ).toEqual([90, 27]);
+  ).toEqual([90, 63]);
+  expect(query.stats).toMatchObject([
+    {
+      filters: [
+        { id: "explicit.stat_3299347043" },
+        { id: "pseudo.pseudo_total_elemental_resistance", value: { min: 63 } },
+      ],
+    },
+  ]);
 });
 test("wider relaxes one mod but retains the base and at least one stat", () => {
   const next = wider(filters)!;

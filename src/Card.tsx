@@ -1,5 +1,12 @@
-import { useState, useEffect } from "react";
-import { ExternalLink, GripVertical, Settings, Search } from "lucide-react";
+import { useState, useEffect, useRef } from "react";
+import {
+  ChevronDown,
+  ExternalLink,
+  GripVertical,
+  Settings,
+  Search,
+  Sigma,
+} from "lucide-react";
 import {
   parse,
   loosen,
@@ -16,6 +23,7 @@ import {
   type Comparison,
 } from "./listings";
 import { Offers } from "./Offers";
+import { editFilter } from "./totals";
 import { age, money, quote } from "./price";
 import type { Panel } from "./model";
 import s from "./card.module.css";
@@ -35,13 +43,21 @@ function Row({
 }) {
   const toggle = () => change({ enabled: !f.enabled });
   return (
-    <div className={s.line} data-on={f.enabled} data-kind={f.group}>
+    <div
+      className={s.line}
+      data-on={f.enabled}
+      data-kind={f.tag === "pseudo" ? "total" : f.group}
+    >
       <button
         className={s.label}
         onClick={toggle}
         aria-pressed={f.enabled}
         disabled={!f.id}
-        title={f.id || "Нет однозначного фильтра Trade"}
+        title={
+          f.label.startsWith("≈ ")
+            ? "Число модификаторов приблизительное. Один модификатор может занимать несколько строк."
+            : f.id || "Нет однозначного фильтра Trade"
+        }
       >
         <small>{f.roll != null ? f.roll + "%" : f.enabled ? "◆" : "◇"}</small>
         <span>{f.label}</span>
@@ -99,11 +115,13 @@ function Valuation({
   p,
   market,
   loading,
+  modified,
 }: {
   item: Parsed;
   p: Panel;
   market?: Comparison["estimate"];
   loading: boolean;
+  modified: boolean;
 }) {
   const { book, estimate, settings } = p;
   const value =
@@ -156,7 +174,9 @@ function Valuation({
           ? "≈ " + fmt(value)
           : p.estimating || loading
             ? "Оценка…"
-            : "Недостаточно данных"}
+            : modified
+              ? "Фильтры изменены"
+              : "Недостаточно данных"}
       </strong>
       {estimate ? (
         <small>
@@ -170,9 +190,13 @@ function Valuation({
             ? "Ищу предложения на PoE2 Trade…"
             : value && book
               ? "PoE2 Scout · " + age(book)
-              : p.predictionError ||
-                p.issue ||
-                (!book ? "Загрузка цен…" : "Сравните предложения по фильтрам")}
+              : modified
+                ? "Нажмите «Найти аналоги» для пересчёта"
+                : p.predictionError ||
+                  p.issue ||
+                  (!book
+                    ? "Загрузка цен…"
+                    : "Сравните предложения по фильтрам")}
         </small>
       )}
     </section>
@@ -184,6 +208,11 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
     auto ? similar(item.filters) : item.filters,
   );
   const [preset, mode] = useState(auto ? 0 : 1);
+  const [showTotals, setShowTotals] = useState(true);
+  const totalsButton = useRef<HTMLButtonElement>(null);
+  const firstTotal = rows.findIndex((f) => f.tag === "pseudo");
+  const combined = rows.filter((f) => f.tag === "pseudo");
+  const activeTotals = combined.filter((f) => f.enabled).length;
   const [submitted, submit] = useState(
     auto ? { filters: rows, automatic: true } : null,
   );
@@ -229,6 +258,18 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
     warn("");
   }
   const comparison = result && compare(result, item, rows, p.book);
+  function row(f: Filter, i: number) {
+    if (f.tag === "pseudo" && !showTotals && !f.enabled) return null;
+    return (
+      <Row
+        key={i}
+        f={f}
+        change={(patch) => {
+          changeRows(editFilter(rows, i, patch));
+        }}
+      />
+    );
+  }
   function openBrowser() {
     try {
       window.lens.trade(tradeURL(rows, league, result?.id));
@@ -267,17 +308,33 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
           )}
         </h1>
         <div className={s.rows}>
-          {rows.map((f, i) => (
-            <Row
-              f={f}
-              key={i}
-              change={(patch) => {
-                changeRows(
-                  rows.map((x, j) => (i === j ? { ...x, ...patch } : x)),
-                );
-              }}
-            />
-          ))}
+          {firstTotal < 0 ? (
+            rows.map(row)
+          ) : (
+            <>
+              {rows.slice(0, firstTotal).map(row)}
+              <button
+                type="button"
+                ref={totalsButton}
+                className={s.totals}
+                aria-expanded={showTotals}
+                onClick={() => {
+                  setShowTotals(!showTotals);
+                  if (!showTotals)
+                    requestAnimationFrame(() =>
+                      totalsButton.current?.scrollIntoView({ block: "start" }),
+                    );
+                }}
+              >
+                <Sigma size={15} /> Суммарные фильтры
+                <span>
+                  {activeTotals} / {combined.length}
+                </span>
+                <ChevronDown size={15} />
+              </button>
+              {rows.slice(firstTotal).map((f, i) => row(f, firstTotal + i))}
+            </>
+          )}
         </div>
         <div className={s.mode}>
           {["Похожие (−10%)", "Exact Match", "Broad (−10%)"].map((t, i) => (
@@ -292,7 +349,9 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
                     : loosen(item.filters, i === 2).map((f, j) => ({
                         ...f,
                         id: rows[j].id,
-                        enabled: preset === 0 ? f.enabled : rows[j].enabled,
+                        enabled: submitted?.automatic
+                          ? f.enabled
+                          : rows[j].enabled,
                       })),
                 );
               }}
@@ -308,6 +367,7 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
         p={p}
         market={comparison?.estimate}
         loading={loading}
+        modified={auto && !submitted}
       />
       {comparison && <Offers key={result?.at} offers={comparison.offers} />}
       {error && <div role="alert">{error}</div>}

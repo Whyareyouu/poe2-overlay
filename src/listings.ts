@@ -1,5 +1,6 @@
 import { loosen, modifier, plainText, type Filter, type Parsed } from "./item";
 import type { Book } from "./price";
+import { overlaps, totals } from "./totals";
 
 type Mod = string | { description: string; hash?: string };
 type TradeItem = {
@@ -51,7 +52,21 @@ export function similar(filters: Filter[]) {
         )
       ),
   );
-  const selected = new Set([...primary, ...extra].slice(0, 3));
+  // Two different elemental rolls can be matched by any combination
+  // of elements on another item. Keep single rolls specific by default.
+  const elemental = filters.find(
+    (f) => f.id === "pseudo.pseudo_total_elemental_resistance",
+  );
+  const combine =
+    elemental &&
+    (elemental.min ?? 0) > 0 &&
+    filters.filter((f) => f.tag !== "pseudo" && overlaps(f, elemental)).length >
+      1;
+  const selected = new Set(primary);
+  for (const f of extra) {
+    if (selected.size === 3) break;
+    selected.add(combine && overlaps(f, elemental) ? elemental : f);
+  }
   return loosen(filters, true).map((f, i) => {
     if (f.group === "stat" || f.group === "equipment_filters")
       f.enabled = selected.has(filters[i]);
@@ -101,6 +116,7 @@ const propertyId: Record<string, string> = {
 function stats(item: TradeItem) {
   const values = new Map<string, number>();
   const lines: string[] = [];
+  const modsForTotals: Filter[] = [];
   for (const id of [...mainStats, "edps", "pdps", "aps", "crit"]) {
     const n = item.extended?.[id];
     if (typeof n === "number") values.set(id, n);
@@ -132,6 +148,7 @@ function stats(item: TradeItem) {
       const line = plainText(description);
       lines.push(line);
       const f = modifier(line, tag);
+      modsForTotals.push(f);
       const id =
         typeof m !== "string" && typeof m.hash === "string"
           ? m.hash.replace(/^stat\./, "")
@@ -139,6 +156,7 @@ function stats(item: TradeItem) {
       if (id && f.min != null) values.set(id, f.min);
     }
   }
+  for (const f of totals(modsForTotals)) values.set(f.id, f.min!);
   return { values, lines };
 }
 
@@ -152,6 +170,7 @@ export function compare(
     const n = item.filters[i].min;
     return f.enabled &&
       n &&
+      !(f.tag === "pseudo" && !f.parts) &&
       (f.group === "stat" ||
         (f.group === "equipment_filters" && f.id !== "rune_sockets"))
       ? [{ id: f.id, n }]

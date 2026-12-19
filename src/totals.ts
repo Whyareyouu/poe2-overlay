@@ -1,0 +1,123 @@
+import stats from "../data/trade-stats.json";
+import type { Filter } from "./item";
+
+const elements = ["fire", "cold", "lightning"];
+const attributes = ["strength", "dexterity", "intelligence"];
+const resistances = [...elements, "chaos"];
+const pseudo = new Map(
+  stats.filter((s) => s.id.startsWith("pseudo.")).map((s) => [s.id, s.text]),
+);
+
+// Match complete templates only. Conditional bonuses and maximum resistances
+// must not contribute to unconditional Trade totals.
+export function partsFor(template: string): string[] | undefined {
+  if (template === "#% to all elemental resistances") return elements;
+  if (template === "# to all attributes") return attributes;
+  if (template === "# to maximum life") return ["life"];
+  if (template === "# to maximum mana") return ["mana"];
+  const res = template.match(/^#% to (.+) resistances?$/);
+  if (res) {
+    const parts = res[1].split(" and ");
+    if (parts.every((part) => resistances.includes(part))) return parts;
+  }
+  if (template.startsWith("# to ")) {
+    const parts = template.slice(5).split(" and ");
+    if (parts.every((part) => attributes.includes(part))) return parts;
+  }
+}
+
+export function totals(mods: Filter[]): Filter[] {
+  const sums = new Map<string, number>();
+  for (const f of mods) {
+    for (const part of f.parts ?? []) {
+      if (f.min != null) sums.set(part, (sums.get(part) ?? 0) + f.min);
+    }
+  }
+  const result: Filter[] = [];
+  function total(key: string, parts: string[]) {
+    const id = "pseudo.pseudo_total_" + key;
+    const template = pseudo.get(id);
+    const min = parts.reduce((sum, part) => sum + (sums.get(part) ?? 0), 0);
+    if (!template || !min) return;
+    const label = template.replace("+#", String(min));
+    result.push({
+      group: "stat",
+      tag: "pseudo",
+      id,
+      label,
+      min,
+      parts,
+      enabled: false,
+    });
+  }
+  for (const part of attributes) total(part, [part]);
+  total("attributes", attributes);
+  for (const part of resistances) total(part + "_resistance", [part]);
+  total("elemental_resistance", elements);
+  if (sums.has("chaos") && elements.some((k) => sums.has(k)))
+    total("resistance", resistances);
+  total("life", ["life"]);
+  total("mana", ["mana"]);
+  return result;
+}
+
+export function modCounts(
+  mods: Filter[],
+  rarity: string,
+  text: string,
+): Filter[] {
+  if (rarity !== "Rare" && rarity !== "Magic") return [];
+  const affixes = mods.filter(
+    (f) =>
+      f.tag &&
+      ["explicit", "crafted", "fractured", "desecrated"].includes(f.tag),
+  );
+  const headers = text.match(/^\{[^}\n]*(?:Prefix|Suffix) Modifier[^}\n]*\}/gm);
+  const result: Filter[] = [];
+  function count(kind: string, min: number, approximate: boolean) {
+    const id = "pseudo.pseudo_number_of_" + kind + "_mods";
+    const template = pseudo.get(id);
+    if (!template || !min) return;
+    const label =
+      (approximate ? "≈ " : "") + template.replace("#", String(min));
+    result.push({
+      id,
+      group: "stat",
+      tag: "pseudo",
+      label,
+      min,
+      enabled: false,
+    });
+  }
+  // A hybrid affix can occupy multiple lines in a normal Ctrl+C copy.
+  const limit = rarity === "Magic" ? 2 : 6;
+  count("affix", headers?.length ?? Math.min(limit, affixes.length), !headers);
+  count(
+    "crafted",
+    headers?.filter((h) => /crafted/i.test(h)).length ??
+      affixes.filter((f) => f.tag === "crafted").length,
+    !headers,
+  );
+  return result;
+}
+
+export function overlaps(a: Filter, b: Filter) {
+  return (
+    (a.tag === "pseudo" || b.tag === "pseudo") &&
+    !!a.parts?.some((part) => b.parts?.includes(part))
+  );
+}
+
+export function editFilter(
+  rows: Filter[],
+  index: number,
+  patch: Partial<Filter>,
+) {
+  const changed = { ...rows[index], ...patch };
+  return rows.map((f, i) => {
+    if (i === index) return changed;
+    if (changed.enabled && f.enabled && overlaps(f, changed))
+      return { ...f, enabled: false };
+    return f;
+  });
+}

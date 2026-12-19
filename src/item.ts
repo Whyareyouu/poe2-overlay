@@ -1,6 +1,7 @@
 import { PoE2ItemParser, type ItemDamageRange } from "poe-item-parser";
 import bases from "../data/bases.json";
 import stats from "../data/trade-stats.json";
+import { modCounts, partsFor, totals } from "./totals";
 export type Filter = {
   label: string;
   id: string;
@@ -12,6 +13,7 @@ export type Filter = {
   roll?: number;
   tag?: string;
   alternatives?: string[];
+  parts?: string[];
 };
 export type Parsed = {
   name: string;
@@ -50,7 +52,8 @@ export function modifier(line: string, tag: string): Filter {
       .replace(/\breduced /i, "increased ");
   let ids = byText.get(tag + "|" + key(label));
   const nums = (label.match(num) ?? []).map(Number);
-  if (!ids) ids = byText.get(tag + "|" + key(label.replace(num, "#")));
+  const template = key(label.replace(num, "#"));
+  if (!ids) ids = byText.get(tag + "|" + template);
   else nums.length = 0;
   const value = nums.length
     ? (nums.reduce((a, b) => a + b, 0) / nums.length) * (neg ? -1 : 1)
@@ -71,6 +74,7 @@ export function modifier(line: string, tag: string): Filter {
     alternatives: ids,
     group: "stat",
     tag,
+    parts: partsFor(template),
     min: value,
     roll,
     enabled: !!ids && ids.length === 1,
@@ -224,6 +228,8 @@ export function parse(text: string): Parsed {
       )
         filters.push(f);
     }
+    const mods = filters.filter((f) => f.group === "stat");
+    filters.push(...totals(mods), ...modCounts(mods, rarity, input));
   }
   if (["Rare", "Magic", "Unique", "Normal"].includes(rarity))
     option(
@@ -238,7 +244,13 @@ export function parse(text: string): Parsed {
 }
 export function loosen(filters: Filter[], broad: boolean) {
   return filters.map((f) => {
-    if (!broad || f.option || f.id === "rune_sockets" || f.id === "map_tier")
+    if (
+      !broad ||
+      f.option ||
+      f.id === "rune_sockets" ||
+      f.id === "map_tier" ||
+      f.id.startsWith("pseudo.pseudo_number_of_")
+    )
       return { ...f };
     const shift = (n: number, s: number) =>
       Number((n + s * Math.abs(n) * 0.1).toFixed(2));
