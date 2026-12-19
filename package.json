@@ -1,0 +1,67 @@
+{
+  "name": "wraeclast-lens",
+  "productName": "Wraeclast Lens",
+  "version": "0.1.0",
+  "author": "Wraeclast Lens",
+  "description": "Оценка предметов и наград Path of Exile 2",
+  "private": true,
+  "main": "out/main.cjs",
+  "scripts": {
+    "check": "tsc --noEmit",
+    "test": "vitest run",
+    "backend": "go build -o bin/lens.exe ./cmd/lens",
+    "desktop": "esbuild electron/*.ts --bundle --platform=node --format=cjs --packages=external --out-extension:.js=.cjs --outdir=out",
+    "build": "npm run check && npm run backend && npm run desktop && vite build",
+    "start": "npm run build && electron .",
+    "pack": "npm run build && electron-builder --win nsis --x64"
+  },
+  "dependencies": {
+    "@techstark/opencv-js": "5.0.0-release.1",
+    "@tesseract.js-data/eng": "1.0.0",
+    "lucide-react": "^0.562.0",
+    "pngjs": "^7.0.0",
+    "poe-item-parser": "1.2.7",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "tesseract.js": "7.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/pngjs": "^6.0.5",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "electron": "41.5.0",
+    "electron-builder": "26.0.12",
+    "esbuild": "^0.27.0",
+    "prettier": "^3.6.2",
+    "typescript": "~5.9.3",
+    "vite": "^7.2.0",
+    "vitest": "4.0.18"
+  },
+  "build": {
+    "appId": "app.wraeclast.lens",
+    "files": [
+      "dist/**/*",
+      "out/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "bin/lens.exe",
+        "to": "lens.exe"
+      }
+    ],
+    "win": {
+      "target": "nsis",
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true
+    }
+  },
+  "overrides": {
+    "postcss": "8.5.10",
+    "rollup": "4.59.0"
+  }
+}

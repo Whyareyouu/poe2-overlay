@@ -1,0 +1,247 @@
+package main
+
+import (
+	"bytes"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"image"
+	"image/png"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+	"unsafe"
+
+	"github.com/kbinani/screenshot"
+	"github.com/lxn/win"
+	"golang.org/x/sys/windows"
+)
+
+var (
+	user       = windows.NewLazySystemDLL("user32.dll")
+	register   = user.NewProc("RegisterHotKey")
+	unregister = user.NewProc("UnregisterHotKey")
+	state      = user.NewProc("GetAsyncKeyState")
+	sequence   = user.NewProc("GetClipboardSequenceNumber")
+	owner      = user.NewProc("GetClipboardOwner")
+	dpi        = user.NewProc("SetProcessDpiAwarenessContext")
+	globalSize = windows.NewLazySystemDLL("kernel32.dll").NewProc("GlobalSize")
+)
+
+type chord struct{ mods, key uintptr }
+
+func parse(s string) (chord, error) {
+	var k chord
+	bad := fmt.Errorf("некорректная комбинация %q", s)
+	parts := strings.Split(strings.ToUpper(s), "+")
+	for _, m := range parts[:len(parts)-1] {
+		v := map[string]uintptr{"ALT": 1, "CTRL": 2, "SHIFT": 4}[m]
+		if v == 0 || k.mods&v != 0 {
+			return k, bad
+		}
+		k.mods |= v
+	}
+	key := parts[len(parts)-1]
+	if len(key) == 1 && ((key[0] >= 'A' && key[0] <= 'Z') || (key[0] >= '0' && key[0] <= '9')) && k.mods != 0 {
+		k.key = uintptr(key[0])
+	} else if strings.HasPrefix(key, "F") {
+		n, e := strconv.Atoi(key[1:])
+		if e != nil || n < 1 || n > 11 {
+			return k, bad
+		}
+		k.key = uintptr(111 + n)
+	} else {
+		return k, bad
+	}
+	if k.key == 'C' && k.mods == 2 {
+		return k, bad
+	}
+	return k, nil
+}
+
+type hotkeys struct {
+	keys  [2]chord
+	bound bool
+	last  win.HWND
+}
+
+func (h *hotkeys) release() {
+	if h.bound {
+		for i := range h.keys {
+			unregister.Call(0, uintptr(i+1))
+		}
+		h.bound = false
+	}
+}
+func (h *hotkeys) bind() error {
+	for i, k := range h.keys {
+		ok, _, _ := register.Call(0, uintptr(i+1), k.mods|0x4000, k.key)
+		if ok == 0 {
+			if i == 1 {
+				unregister.Call(0, 1)
+			}
+			return fmt.Errorf("комбинация №%d занята другой программой", i+1)
+		}
+	}
+	h.bound = true
+	return nil
+}
+func (h *hotkeys) configure(a, b string) error {
+	x, e := parse(a)
+	if e != nil {
+		return e
+	}
+	y, e := parse(b)
+	if e != nil {
+		return e
+	}
+	if x == y {
+		return errors.New("комбинации совпадают")
+	}
+	prev := h.keys
+	h.release()
+	h.keys = [2]chord{x, y}
+	err := h.bind()
+	if err != nil {
+		h.keys = prev
+	} else {
+		h.release()
+	}
+	h.last = 0
+	return err
+}
+func pid(w win.HWND) uint32 { var p uint32; win.GetWindowThreadProcessId(w, &p); return p }
+func game(w win.HWND) bool {
+	if w == 0 {
+		return false
+	}
+	handle, e := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid(w))
+	if e != nil {
+		return false
+	}
+	defer windows.CloseHandle(handle)
+	var buf [1024]uint16
+	n := uint32(len(buf))
+	if windows.QueryFullProcessImageName(handle, 0, &buf[0], &n) != nil {
+		return false
+	}
+	switch strings.ToLower(filepath.Base(windows.UTF16ToString(buf[:n]))) {
+	case "pathofexile.exe", "pathofexile_x64.exe", "pathofexilesteam.exe", "pathofexile_x64steam.exe", "pathofexileegs.exe", "pathofexile2.exe", "pathofexile2steam.exe":
+		var title [128]uint16
+		user.NewProc("GetWindowTextW").Call(uintptr(w), uintptr(unsafe.Pointer(&title[0])), 128)
+		return strings.Contains(strings.ToLower(windows.UTF16ToString(title[:])), "path of exile 2")
+	}
+	return false
+}
+func down(key uintptr) bool { v, _, _ := state.Call(key); return v&0x8000 != 0 }
+
+type bounds struct{ X, Y, Width, Height, MouseX, MouseY int }
+
+func geometry(w win.HWND) (bounds, bool) {
+	var r win.RECT
+	var p, mouse win.POINT
+	if !win.GetClientRect(w, &r) || !win.ClientToScreen(w, &p) || !win.GetCursorPos(&mouse) || r.Right < 100 || r.Bottom < 100 {
+		return bounds{}, false
+	}
+	return bounds{int(p.X), int(p.Y), int(r.Right), int(r.Bottom), int(mouse.X), int(mouse.Y)}, true
+}
+func (h *hotkeys) tick() {
+	w := win.GetForegroundWindow()
+	if w != h.last {
+		h.release()
+		h.last = w
+		active := game(w)
+		emit("focus", 0, active || pid(w) == uint32(os.Getppid()), nil)
+		if active && h.keys[0].key != 0 {
+			if err := h.bind(); err != nil {
+				emit("warning", 0, nil, err)
+			}
+		}
+	}
+	if h.bound && down(27) {
+		emit("hide", 0, nil, nil)
+	}
+	var msg win.MSG
+	for win.PeekMessage(&msg, 0, 0, 0, 1) {
+		if msg.Message != 0x0312 || !h.bound || w != win.GetForegroundWindow() {
+			continue
+		}
+		b, ok := geometry(w)
+		if !ok {
+			continue
+		}
+		switch msg.WParam {
+		case 1:
+			text, err := copyItem(w)
+			emit("item", 0, map[string]any{"bounds": b, "text": text}, err)
+		case 2:
+			img, err := screenshot.CaptureRect(image.Rect(b.X, b.Y, b.X+b.Width, b.Y+b.Height))
+			if err != nil {
+				emit("scan", 0, nil, err)
+				continue
+			}
+			go func() {
+				var buf bytes.Buffer
+				enc := png.Encoder{CompressionLevel: png.BestSpeed}
+				e := enc.Encode(&buf, img)
+				emit("scan", 0, map[string]any{"bounds": b, "image": base64.StdEncoding.EncodeToString(buf.Bytes())}, e)
+			}()
+		}
+	}
+}
+
+// Only sequence numbers are polled. Read Unicode text once, after PoE has copied it.
+func copyItem(w win.HWND) (string, error) {
+	missing := errors.New("наведите курсор на предмет и отпустите клавиши")
+	for i := 0; down(18) || down(16) || down(17); i++ {
+		if i > 70 {
+			return "", missing
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if win.GetForegroundWindow() != w {
+		return "", missing
+	}
+	prior, _, _ := sequence.Call()
+	var keys [4]win.KEYBD_INPUT
+	for i, k := range []uint16{17, 67, 67, 17} {
+		keys[i].Type = 1
+		keys[i].Ki.WVk = k
+		if i > 1 {
+			keys[i].Ki.DwFlags = 2
+		}
+	}
+	if win.SendInput(4, unsafe.Pointer(&keys[0]), int32(unsafe.Sizeof(keys[0]))) != 4 {
+		return "", errors.New("игра не приняла Ctrl+C")
+	}
+	for i := 0; i < 60; i++ {
+		time.Sleep(10 * time.Millisecond)
+		next, _, _ := sequence.Call()
+		if next == prior || !win.OpenClipboard(0) {
+			continue
+		}
+		defer win.CloseClipboard()
+		own, _, _ := owner.Call()
+		if pid(win.HWND(own)) != pid(w) || win.GetForegroundWindow() != w {
+			return "", missing
+		}
+		mem := win.HGLOBAL(win.GetClipboardData(13))
+		size, _, _ := globalSize.Call(uintptr(mem))
+		if size < 2 || size > 131072 {
+			return "", missing
+		}
+		ptr := win.GlobalLock(mem)
+		if ptr == nil {
+			return "", missing
+		}
+		defer win.GlobalUnlock(mem)
+		text := windows.UTF16ToString(unsafe.Slice((*uint16)(ptr), int(size/2)))
+		if !strings.HasPrefix(text, "Item Class:") && !strings.HasPrefix(text, "Rarity:") {
+			return "", missing
+		}
+		return text, nil
+	}
+	return "", missing
+}

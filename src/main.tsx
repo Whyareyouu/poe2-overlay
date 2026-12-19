@@ -1,0 +1,12 @@
+import {createRoot} from 'react-dom/client'
+import {useEffect,useState} from 'react'
+import {type Panel} from './model'
+import styles from './base.module.css'
+function App(){
+ const [p,set]=useState<Panel>()
+ useEffect(()=>{window.lens.listen(set);window.addEventListener('keydown',e=>{if(e.key==='Escape')window.lens.close()})},[])
+ if(!p)return null
+ if(p.mode==='settings')return <main className={styles.banner}>Wraeclast Lens · {p.settings.item} / {p.settings.scan}</main>
+ return <main className={styles.banner}>{p.text}</main>
+}
+createRoot(document.getElementById('root')!).render(<App/>)
