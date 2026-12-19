@@ -1,3 +1,4 @@
+import {createWorker,OEM,PSM} from 'tesseract.js'
 import type {Mat} from '@techstark/opencv-js'
 const cvModule:typeof import('@techstark/opencv-js')=require('@techstark/opencv-js')
 import {PNG} from 'pngjs'
@@ -15,13 +16,14 @@ const read=(file:string)=>PNG.sync.read(readFileSync(file))
 function mat(cv:CV,img:PNG){
  return cv.matFromImageData({data:new Uint8ClampedArray(img.data),width:img.width,height:img.height})
 }
-function anchor(cv:CV,gray:Mat,file:string,y:number,minScore:number){
+function anchor(cv:CV,gray:Mat,file:string,y:number,minScore:number,clip=0){
  const src=mat(cv,read(file)),ref=new cv.Mat(),scores=new cv.Mat()
  const top=y-24
  const band=gray.roi(new cv.Rect(0,top,gray.cols,src.rows+48))
  try{
  cv.cvtColor(src,ref,cv.COLOR_RGBA2GRAY)
- cv.matchTemplate(band,ref,scores,cv.TM_CCOEFF_NORMED)
+ const piece=clip?ref.roi(new cv.Rect(0,0,clip,ref.rows)):ref
+ try{cv.matchTemplate(band,piece,scores,cv.TM_CCOEFF_NORMED)}finally{if(clip)piece.delete()}
  const best=(cv.minMaxLoc as unknown as (m:Mat)=>{maxVal:number,maxLoc:{x:number,y:number}})(scores)
  if(best.maxVal>=minScore)return {x:best.maxLoc.x,y:best.maxLoc.y+top}
  }finally{band.delete();scores.delete();ref.delete();src.delete()}
@@ -205,6 +207,46 @@ function seer(cv:CV,frame:Mat,dir:string,ref:References){
  return hit??{name:'',count:0,x:(x+w*cell/2)/width,y:(y+12)/frame.rows}
  })
 }
+export function reward(line:string,names:Map<string,string>){
+ const raw=line.trim().replace(/^[|:._\s]+/,'')
+ if(/skill level|grants skill/i.test(raw))return
+ const match=/^([0-9Il]+)\s*[x×]\s*(.+)$/i.exec(raw)
+ const label=(match?match[2]:raw).toLowerCase().replace(/[^a-z0-9]/g,'')
+ const name=names.get(label)??names.get(label.replace(/aloy$/,'alloy'))
+ if(!name&&!match&&(!/^[A-Za-z][A-Za-z ']+$/.test(raw)||label.length<5))return
+ return {name:name??'',count:match?Number(match[1].replace(/[Il]/g,'1')):1}
+}
+async function expedition(frame:Mat,ref:References,x:number,y:number){
+ const names=new Map<string,string>()
+ for(const group of ref.groups.values())for(const item of group)names.set(item.name.toLowerCase().replace(/[^a-z0-9]/g,''),item.name)
+ const width=670,height=724,start=x-493,top=y+62
+ if(start<0||start+width>frame.cols)return []
+ const img=new PNG({width,height})
+ const data=frame.data
+ for(let j=0;j<height;j++)for(let i=0;i<width;i++){
+ const a=((j+top)*frame.cols+start+i)*4,b=(i+j*width)*4
+ const black=data[a]<110&&data[a+1]<110&&data[a+2]<110
+ img.data.fill(black?0:255,b,b+3);img.data[b+3]=255
+ }
+ const unpack=(p:string)=>p.replace(/app\.asar([\\/])/,'app.asar.unpacked$1')
+ const worker=await createWorker('eng',OEM.LSTM_ONLY,{
+ langPath:unpack(join(require('@tesseract.js-data/eng').langPath,'../4.0.0_best_int')),
+ workerPath:unpack(require.resolve('tesseract.js/src/worker-script/node/index.js')),
+ cacheMethod:'none',gzip:true
+ })
+ try{
+ await worker.setParameters({tessedit_pageseg_mode:PSM.SPARSE_TEXT})
+ const {data:result}=await worker.recognize(PNG.sync.write(img),{},{blocks:true})
+ const hits:Hit[]=[]
+ for(const block of result.blocks??[])for(const para of block.paragraphs)for(const line of para.lines){
+ const {x1,y0,y1}=line.bbox
+ if(x1<width-85||y0<1||y1>=height)continue
+ const item=reward(line.text,names)
+ if(item)hits.push({...item,x:Math.min(.96,(x+265)/frame.cols),y:(top+(y0+y1)/2)/frame.rows})
+ }
+ return hits
+ }finally{await worker.terminate()}
+}
 export async function scan(image:Buffer,dir:string,settings:Settings,ref:References){
  const cv=await cvModule
  const src=mat(cv,PNG.sync.read(image)),frame=new cv.Mat(),gray=new cv.Mat()
@@ -215,6 +257,10 @@ export async function scan(image:Buffer,dir:string,settings:Settings,ref:Referen
  const a=anchor(cv,gray,join(dir,'ritual.png'),1061,.69)
  if(a&&!settings.ritual)return {title:'',hits:[] as Hit[]}
  if(a)return {title:'Ritual Favours',hits:grid(cv,frame,ref,a.x-30,a.y-705,12,10)}
+ }
+ if(settings.expedition){
+ const a=anchor(cv,gray,join(dir,'expedition.png'),128,.63)??anchor(cv,gray,join(dir,'expedition.png'),128,.73,75)??anchor(cv,gray,join(dir,'expedition.png'),280,.65)
+ if(a)return {title:'Runeshape Combinations',hits:await expedition(frame,ref,a.x,a.y)}
  }
  if(settings.seer){
  const hits=seer(cv,frame,dir,ref)

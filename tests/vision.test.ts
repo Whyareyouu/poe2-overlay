@@ -1,6 +1,6 @@
 import {test,expect} from 'vitest'
 import {PNG} from 'pngjs'
-import {catalog,scan,cell} from '../electron/vision'
+import {catalog,scan,cell,reward} from '../electron/vision'
 import {readFileSync} from 'node:fs'
 import {defaults} from '../src/model'
 const ref=catalog('data')
@@ -56,6 +56,20 @@ test.each([1,.75])('unique shop at %s scale',async scale=>{
  const r=await scan(PNG.sync.write(img),'data',defaults,ref)
  expect(r.title).toBe('Nameless Seer')
  expect(r.hits.map(h=>h.name)).toContain('Doomgate')
+})
+test('expedition rows keep counts, reject skills and unknown rewards',()=>{
+ const names=new Map([['celestialalloy','Celestial Alloy']])
+ expect(reward('3x Celestial Alloy',names)).toEqual({count:3,name:'Celestial Alloy'})
+ expect(reward('1x Celestial A loy',names)?.name).toBe('Celestial Alloy')
+ expect(reward('2x Mystery',names)?.name).toBe('')
+ expect(reward('Skill Level 20: Fire',names)).toBeUndefined()
+})
+test('expedition anchor and local OCR',async()=>{
+ const img=scene()
+ paste(img,'data/expedition.png',563,128)
+ const r=await scan(PNG.sync.write(img),'data',defaults,ref)
+ expect(r.title).toBe('Runeshape Combinations')
+ expect(r.hits).toEqual([])
 })
 test('unrelated window has no results',async()=>{
  expect((await scan(PNG.sync.write(scene(1920,1080)),'data',defaults,ref)).hits).toEqual([])
