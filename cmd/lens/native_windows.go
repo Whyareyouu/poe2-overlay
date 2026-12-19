@@ -64,31 +64,30 @@ func parse(s string) (chord, error) {
 
 type hotkeys struct {
 	keys       [2]chord
-	bound      bool
+	bound      [2]bool
 	last       win.HWND
 	generation atomic.Uint64
 }
 
 func (h *hotkeys) release() {
-	if h.bound {
-		for i := range h.keys {
+	for i := range h.keys {
+		if h.bound[i] {
 			unregister.Call(0, uintptr(i+1))
+			h.bound[i] = false
 		}
-		h.bound = false
 	}
 }
 func (h *hotkeys) bind() error {
+	var conflicts []error
 	for i, k := range h.keys {
 		ok, _, _ := register.Call(0, uintptr(i+1), k.mods|0x4000, k.key)
+		h.bound[i] = ok != 0
 		if ok == 0 {
-			if i == 1 {
-				unregister.Call(0, 1)
-			}
-			return fmt.Errorf("комбинация №%d занята другой программой", i+1)
+			name := [2]string{"проверки предмета", "сканирования наград"}[i]
+			conflicts = append(conflicts, fmt.Errorf("Не удалось зарегистрировать сочетание для %s. Измените его в настройках.", name))
 		}
 	}
-	h.bound = true
-	return nil
+	return errors.Join(conflicts...)
 }
 func (h *hotkeys) configure(a, b string) error {
 	x, e := parse(a)
@@ -106,10 +105,9 @@ func (h *hotkeys) configure(a, b string) error {
 	h.release()
 	h.keys = [2]chord{x, y}
 	err := h.bind()
-	if err != nil {
+	h.release()
+	if err != nil && prev[0].key != 0 {
 		h.keys = prev
-	} else {
-		h.release()
 	}
 	h.generation.Add(1)
 	h.last = 0
@@ -159,27 +157,31 @@ func (h *hotkeys) tick() {
 		active := game(w)
 		emit("focus", 0, active || pid(w) == uint32(os.Getppid()), nil)
 		if active && h.keys[0].key != 0 {
-			if err := h.bind(); err != nil {
+			err := h.bind()
+			fmt.Fprintf(os.Stderr, "PoE 2: проверка=%t, сканирование=%t\n", h.bound[0], h.bound[1])
+			if err != nil {
 				emit("warning", 0, nil, err)
 			}
 		}
 	}
-	if h.bound && down(27) {
+	if (h.bound[0] || h.bound[1]) && down(27) {
 		h.generation.Add(1)
 		emit("hide", 0, nil, nil)
 	}
 	var msg win.MSG
 	for win.PeekMessage(&msg, 0, 0, 0, 1) {
-		if msg.Message != 0x0312 || !h.bound || w != win.GetForegroundWindow() {
+		if msg.Message != 0x0312 || msg.WParam < 1 || msg.WParam > 2 || !h.bound[msg.WParam-1] || w != win.GetForegroundWindow() {
 			continue
 		}
 		b, ok := geometry(w)
 		if !ok {
+			emit("warning", 0, nil, errors.New("Не удалось определить размеры окна PoE 2"))
 			continue
 		}
 		ticket := h.generation.Add(1)
 		switch msg.WParam {
 		case 1:
+			emit("checking", 0, map[string]any{"bounds": b}, nil)
 			text, err := copyItem(w)
 			emit("item", 0, map[string]any{"bounds": b, "text": text}, err)
 		case 2:

@@ -1,6 +1,27 @@
 package main
 
-import "testing"
+import (
+	"runtime"
+	"testing"
+)
+
+func TestScanConflictKeepsItemHotkey(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	const mods = 7
+	if ok, _, _ := register.Call(0, 9, mods, 'R'); ok == 0 {
+		t.Skip("test shortcut unavailable")
+	}
+	defer unregister.Call(0, 9)
+	var h hotkeys
+	defer h.release()
+	if h.configure("Ctrl+Alt+Shift+E", "Ctrl+Alt+Shift+R") == nil {
+		t.Fatal("expected scan conflict")
+	}
+	if h.bind() == nil || h.bound != [2]bool{true, false} {
+		t.Fatalf("unexpected registrations: %v", h.bound)
+	}
+}
 
 func TestChords(t *testing.T) {
 	for _, s := range []string{"E", "Ctrl+C", "F12", "Alt+Alt+R", "Foo+A", "Ctrl+!!!"} {

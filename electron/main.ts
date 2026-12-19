@@ -145,7 +145,9 @@ function show(p: Panel, b?: Bounds, loading = false) {
   overlay.setOpacity(settings.opacity);
   current = p;
   panel(overlay, p);
+  overlay.setAlwaysOnTop(true, "screen-saver");
   overlay.showInactive();
+  overlay.moveTop();
   clearTimeout(timer);
   if (settings.seconds && !loading)
     timer = setTimeout(hide, settings.seconds * 1000);
@@ -392,11 +394,18 @@ function launch() {
       hide();
       if (kind === "hide") return;
       if (kind === "warning") {
-        warn(error);
+        console.warn(error);
+        message(error);
         return;
       }
+      if (kind === "item" || kind === "checking")
+        console.info(settings.item, kind, error || "OK");
       if (error || !data) {
-        message(error);
+        message(error, data ? data.bounds : undefined);
+        return;
+      }
+      if (kind === "checking") {
+        show({ mode: "message", text: "Читаю описание предмета…", settings }, data.bounds, true);
         return;
       }
       if (kind === "item") evaluate(data.text, data.bounds);
