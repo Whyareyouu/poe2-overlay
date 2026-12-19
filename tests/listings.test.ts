@@ -1,0 +1,134 @@
+import { expect, test } from "vitest";
+import { parse, tradeQuery } from "../src/item";
+import { compare, similar, wider, type Listing } from "../src/listings";
+import { TradeClient } from "../electron/trade";
+
+const robe = parse(`Item Class: Body Armours
+Rarity: Rare
+Dream Shroud
+Vile Robe
+--------
+Energy Shield: 300 (augmented)
+--------
+Item Level: 80
+--------
++100 to maximum Life
++30% to Fire Resistance
++40% to Cold Resistance
++25 to Intelligence`);
+const filters = similar(robe.filters);
+const book = {
+  League: "Standard",
+  Leagues: [],
+  Prices: { "Vaal Orb": 10 },
+  Rates: { exalted: 2, chaos: 40, divine: 600 },
+  Updated: 1,
+  Stale: false,
+};
+function offer(amount: number, currency = "exalted", scale = 1): Listing {
+  return {
+    listing: { price: { amount, currency }, account: { name: "Demo" } },
+    item: {
+      ilvl: 77,
+      extended: { es: 360 },
+      properties: [
+        {
+          name: "[EnergyShield|Energy Shield]",
+          values: [[String(300 * scale), 1]],
+        },
+        { name: "Quality", values: [["+20%", 1]] },
+      ],
+      explicitMods: [
+        {
+          hash: "stat.explicit.stat_3299347043",
+          description: "+" + 100 * scale + " to maximum Life",
+        },
+        "+" + 30 * scale + "% to [Resistances|Fire Resistance]",
+      ],
+    },
+  };
+}
+function evaluate(...listings: Listing[]) {
+  return compare({ id: "test", listings, at: 1 }, robe, filters, book);
+}
+test("similar keeps the base, rarity and three broad numeric filters", () => {
+  const { query } = tradeQuery(filters);
+  expect(query).toMatchObject({
+    type: "Vile Robe",
+    filters: {
+      equipment_filters: { filters: { es: { min: 270 } } },
+      type_filters: { filters: { rarity: { option: "rare" } } },
+    },
+  });
+  expect(
+    filters.filter((f) => f.enabled && f.group === "stat").map((f) => f.min),
+  ).toEqual([90, 27]);
+});
+test("wider relaxes one mod but retains the base and at least one stat", () => {
+  const next = wider(filters)!;
+  expect(
+    next.filter((f) => f.enabled && f.group === "stat").map((f) => f.min),
+  ).toEqual([90]);
+  expect(tradeQuery(next).query.type).toBe("Vile Robe");
+  expect(wider(wider(next)!)).toBeUndefined();
+  expect(filters.filter((f) => f.enabled && f.group === "stat")).toHaveLength(
+    2,
+  );
+});
+test("uses original values, structured and string mods, actual defences, and bounded corrections", () => {
+  const { offers, estimate } = evaluate(offer(20, "exalted", 0.9));
+  expect(offers[0].quality).toBe(20);
+  expect(offers[0].delta).toBeCloseTo(-0.1);
+  expect(offers[0].lines).toContain("+27% to Fire Resistance");
+  expect(estimate?.value).toBeCloseTo(26.62);
+  expect(evaluate(offer(20, "exalted", 1.1)).estimate?.value).toBeLessThan(20);
+  expect(evaluate(offer(20, "exalted", 0.2)).estimate?.value).toBe(30);
+});
+test("only priced, convertible offers influence median, even with an outlier", () => {
+  const x = evaluate(
+    offer(0),
+    offer(2, "vaal"),
+    offer(50, "divine"),
+    offer(1, "chaos"),
+    offer(10, "unknown"),
+  );
+  expect(x.offers.length).toBe(4);
+  expect(x.estimate).toMatchObject({ value: 20, count: 3 });
+  expect(evaluate(offer(20), offer(40)).estimate?.value).toBe(30);
+  expect(evaluate().estimate).toBeUndefined();
+  expect(evaluate(offer(5, "unknown")).estimate).toBeUndefined();
+});
+test("unreadable stats do not invent a difference; manual base-only searches use raw prices", () => {
+  const listing = offer(33);
+  listing.item = {};
+  expect(evaluate(listing).estimate).toBeUndefined();
+  expect(
+    compare(
+      { listings: [listing], at: 1, id: "test" },
+      robe,
+      filters.map((f) => ({ ...f, enabled: f.group === "identity" })),
+    ).estimate,
+  ).toMatchObject({ adjusted: false, value: 33 });
+});
+test.runIf(process.env.TRADE_LIVE === "1")(
+  "live Standard listing search",
+  async () => {
+    const sample = parse(`Item Class: Body Armours
+Rarity: Rare
+Dream Shroud
+Vile Robe
+--------
+Energy Shield: 300 (augmented)
+--------
+Item Level: 80
+--------
++28 to maximum Life`);
+    const rows = similar(sample.filters);
+    const result = await new TradeClient().search("Standard", tradeQuery(rows));
+    const { offers, estimate } = compare(result, sample, rows, book);
+    console.log("Trade", offers.length, "offers", estimate?.count, "priced");
+    expect(offers.length).toBeGreaterThan(0);
+    expect(estimate?.value).toBeGreaterThan(0);
+  },
+  20000,
+);

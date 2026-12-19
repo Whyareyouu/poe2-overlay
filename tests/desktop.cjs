@@ -5,7 +5,11 @@ const { mkdirSync, writeFileSync, readFileSync } = require("node:fs");
 const { PNG } = require("pngjs");
 const assert = require("node:assert/strict");
 const { once } = require("node:events");
-const root = resolve(process.argv.includes("--local") ? "." : "release/win-unpacked/resources/app.asar");
+const root = resolve(
+  process.argv.includes("--local")
+    ? "."
+    : "release/win-unpacked/resources/app.asar",
+);
 const dir = resolve(".tmp/smoke");
 mkdirSync(dir, { recursive: true });
 app.setPath("userData", dir);
@@ -50,7 +54,7 @@ app
     await ready;
     async function checkDismiss(selector) {
       const [x, y] = await w.webContents.executeJavaScript(
-        `(() => { const r = document.querySelector("${selector}").getBoundingClientRect(); return [r.left + 3, r.top + 3] })()`
+        `(() => { const r = document.querySelector("${selector}").getBoundingClientRect(); return [r.left + 3, r.top + 3] })()`,
       );
       let closes = 0;
       const count = () => closes++;
@@ -72,9 +76,78 @@ app
       Updated: 1700000000,
       Stale: false,
     };
+    let queries = 0,
+      opened = 0,
+      robes = 0;
+    ipcMain.on("trade", () => opened++);
+    ipcMain.handle("listings", (_, token, league, body) => {
+      queries++;
+      assert.equal(league, "Standard");
+      if (body.query.type === "Vile Robe") {
+        robes++;
+        const strict = body.query.stats[0].filters.length === 2;
+        return {
+          id: "robe",
+          at: Date.now(),
+          listings: strict
+            ? []
+            : [20, 20, 20].map((amount, i) => ({
+                item: {
+                  name: "Test Shroud",
+                  typeLine: "Vile Robe",
+                  ilvl: 81 + i,
+                  properties: [
+                    { name: "Quality", values: [["+20%", 1]] },
+                    {
+                      name: "Energy Shield",
+                      values: [[String(540 + 12 * i), 1]],
+                    },
+                  ],
+                  explicitMods: [
+                    {
+                      hash: "stat.explicit.stat_3299347043",
+                      description: "+90 to maximum Life",
+                    },
+                  ],
+                },
+                listing: {
+                  account: { name: "Example#000" + i },
+                  indexed: new Date(
+                    Date.now() - 3600000 * (i + 1),
+                  ).toISOString(),
+                  price: { amount, currency: "exalted" },
+                },
+              })),
+        };
+      }
+      assert.equal(body.query.type, "Acrid Wand");
+      return {
+        id: "demo",
+        at: Date.now(),
+        listings: Array.from({ length: 10 }, (_, i) => ({
+          item: {
+            name: "Cursecarver",
+            typeLine: "Acrid Wand",
+            ilvl: 75 + i,
+            explicitMods: ["16% increased Cast Speed", "38% more Spell Damage"],
+          },
+          listing: {
+            account: { name: "Example#000" + i },
+            indexed: new Date(Date.now() - 3600000 * (i + 1)).toISOString(),
+            price: { amount: 450 + i * 10, currency: "exalted" },
+          },
+        })),
+      };
+    });
     for (const mode of ["settings", "item"]) {
       if (mode === "item") w.setContentSize(635, 820);
-      w.webContents.send("panel", { settings, mode, book, text: example });
+      w.webContents.send("panel", {
+        settings,
+        mode,
+        book,
+        text: example,
+        revision: 1,
+      });
       await new Promise((resolve) => setTimeout(resolve, 450));
       const text = await w.webContents.executeJavaScript(
         "document.body.innerText",
@@ -86,15 +159,46 @@ app
       const image = await w.webContents.capturePage();
       writeFileSync(join(dir, mode + ".png"), image.toPNG());
       if (mode === "item") {
-        const invocation = once(ipcMain, "trade");
+        assert.equal(queries, 1);
+        assert.ok(
+          text.includes("Example#0000") && text.includes("В расчёте 10"),
+          text,
+        );
+        await checkDismiss("[aria-expanded]");
+        await w.webContents.executeJavaScript(
+          "document.querySelector('[aria-expanded]').click()",
+        );
+        await new Promise((resolve) => setTimeout(resolve, 80));
+        assert.ok(
+          await w.webContents.executeJavaScript(
+            "document.body.innerText.includes('Cursecarver Acrid Wand')",
+          ),
+        );
+        await w.webContents.executeJavaScript(
+          "document.querySelector('article button').click()",
+        );
+        await new Promise((resolve) => setTimeout(resolve, 80));
+        assert.ok(
+          !(await w.webContents.executeJavaScript(
+            "document.body.innerText.includes('Example#0000')",
+          )),
+        );
         await w.webContents.executeJavaScript(
           "document.querySelector('footer button').click()",
         );
-        const [, url] = await invocation;
-        assert.ok(
-          JSON.parse(new URL(url).searchParams.get("q")).query.type ===
-            "Acrid Wand",
+        await new Promise((resolve) => setTimeout(resolve, 120));
+        assert.equal(queries, 2);
+        assert.equal(opened, 0);
+        const invocation = once(ipcMain, "trade");
+        await w.webContents.executeJavaScript(
+          "document.querySelector('footer button:last-child').click()",
         );
+        const [, url] = await invocation;
+        assert.equal(
+          url,
+          "https://www.pathofexile.com/trade2/search/poe2/Standard/demo",
+        );
+        assert.equal(opened, 1);
       }
     }
     for (const scale of [1, 1.25, 1.5]) {
@@ -102,6 +206,7 @@ app
       w.webContents.send("panel", {
         settings: { ...settings, scale },
         mode: "item",
+        revision: 2,
         book,
         text: example,
       });
@@ -112,6 +217,39 @@ app
       assert.ok(fits, "card overflow at scale " + scale);
       await checkDismiss("footer button");
     }
+    w.setContentSize(635, 820);
+    w.webContents.send("panel", {
+      settings: { ...settings, currency: "Exalted" },
+      mode: "item",
+      book,
+      revision: 3,
+      text: `Item Class: Body Armours
+Rarity: Rare
+Dream Shroud
+Vile Robe
+--------
+Quality: +20% (augmented)
+Energy Shield: 600 (augmented)
+--------
+Item Level: 81
+--------
++100 to maximum Life
++30% to Fire Resistance
++25 to Intelligence`,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const robeText = await w.webContents.executeJavaScript(
+      "document.body.innerText",
+    );
+    assert.equal(robes, 2, robeText);
+    assert.ok(
+      robeText.includes("Поиск расширен") && robeText.includes("≈ 25.9 ex"),
+      robeText,
+    );
+    writeFileSync(
+      join(dir, "rare.png"),
+      (await w.webContents.capturePage()).toPNG(),
+    );
     w.webContents.send("panel", {
       settings,
       mode: "scan",

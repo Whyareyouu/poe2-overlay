@@ -118,21 +118,24 @@ func (h *hotkeys) configure(a, b string) error {
 	return err
 }
 func pid(w win.HWND) uint32 { var p uint32; win.GetWindowThreadProcessId(w, &p); return p }
-func game(w win.HWND) bool {
+func processName(w win.HWND) string {
 	if w == 0 {
-		return false
+		return ""
 	}
 	handle, e := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid(w))
 	if e != nil {
-		return false
+		return ""
 	}
 	defer windows.CloseHandle(handle)
 	var buf [1024]uint16
 	n := uint32(len(buf))
 	if windows.QueryFullProcessImageName(handle, 0, &buf[0], &n) != nil {
-		return false
+		return ""
 	}
-	switch strings.ToLower(filepath.Base(windows.UTF16ToString(buf[:n]))) {
+	return strings.ToLower(filepath.Base(windows.UTF16ToString(buf[:n])))
+}
+func game(w win.HWND) bool {
+	switch processName(w) {
 	case "pathofexile.exe", "pathofexile_x64.exe", "pathofexilesteam.exe", "pathofexile_x64steam.exe", "pathofexileegs.exe", "pathofexile_x64egs.exe", "pathofexile2.exe", "pathofexile2steam.exe":
 		var title [128]uint16
 		user.NewProc("GetWindowTextW").Call(uintptr(w), uintptr(unsafe.Pointer(&title[0])), 128)
@@ -152,14 +155,25 @@ func geometry(w win.HWND) (bounds, bool) {
 	}
 	return bounds{int(p.X), int(p.Y), int(r.Right), int(r.Bottom), int(mouse.X), int(mouse.Y)}, true
 }
-func pressedButtons() (mask uint8) {
-	for i, key := range [...]uintptr{27, 1, 2, 4} {
-		if down(key) {
-			mask |= 1 << i
+
+const (
+	dismissKey   uint8 = 1 << iota
+	mouseButtons       = 2 | 4 | 8 | 16 | 32
+)
+
+func buttonMask(held func(uintptr) bool) (mask uint8) {
+	if held(win.VK_ESCAPE) || (held(win.VK_MENU) && held(win.VK_TAB)) {
+		mask |= dismissKey
+	}
+	for i, key := range [...]uintptr{win.VK_LBUTTON, win.VK_RBUTTON, win.VK_MBUTTON, win.VK_XBUTTON1, win.VK_XBUTTON2} {
+		if held(key) {
+			mask |= 2 << i
 		}
 	}
 	return
 }
+
+func pressedButtons() uint8 { return buttonMask(down) }
 
 func (h *hotkeys) checkDismiss() {
 	if !h.visible {
@@ -168,10 +182,15 @@ func (h *hotkeys) checkDismiss() {
 	now := pressedButtons()
 	pressed := now &^ h.buttons
 	h.buttons = now
-	if pressed&1 != 0 {
+	if pressed&dismissKey != 0 {
 		h.generation.Add(1)
 		emit("hide", 0, nil, nil)
-	} else if pressed != 0 {
+	} else if pressed&mouseButtons != 0 {
+		// Dragging a screenshot selection can start outside the card.
+		switch processName(win.GetForegroundWindow()) {
+		case "screenclippinghost.exe", "snippingtool.exe", "screensketch.exe":
+			return
+		}
 		var p win.POINT
 		if win.GetCursorPos(&p) {
 			emit("click", 0, map[string]any{"bounds": bounds{MouseX: int(p.X), MouseY: int(p.Y)}}, nil)
@@ -186,7 +205,6 @@ func (h *hotkeys) tick() {
 		h.release()
 		h.last = w
 		active := game(w)
-		emit("focus", 0, active || pid(w) == uint32(os.Getppid()), nil)
 		if active && h.keys[0].key != 0 {
 			err := h.bind()
 			fmt.Fprintf(os.Stderr, "PoE 2: проверка=%t, сканирование=%t\n", h.bound[0], h.bound[1])

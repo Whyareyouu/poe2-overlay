@@ -1,6 +1,21 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { ExternalLink, Scale, Settings, Search } from "lucide-react";
-import { parse, loosen, tradeURL, type Filter, type Parsed } from "./item";
+import {
+  parse,
+  loosen,
+  tradeURL,
+  tradeQuery,
+  type Filter,
+  type Parsed,
+} from "./item";
+import {
+  similar,
+  wider,
+  compare,
+  type TradeResult,
+  type Comparison,
+} from "./listings";
+import { Offers } from "./Offers";
 import { age, money, quote } from "./price";
 import type { Panel } from "./model";
 import s from "./card.module.css";
@@ -79,7 +94,17 @@ function Row({
     </div>
   );
 }
-function Valuation({ item, p }: { item: Parsed; p: Panel }) {
+function Valuation({
+  item,
+  p,
+  market,
+  loading,
+}: {
+  item: Parsed;
+  p: Panel;
+  market?: Comparison["estimate"];
+  loading: boolean;
+}) {
   const { book, estimate, settings } = p;
   const value =
     item.rarity === "Rare"
@@ -93,7 +118,29 @@ function Valuation({ item, p }: { item: Parsed; p: Panel }) {
               : [item.name, item.base],
             item.count,
           );
-  const fmt = (n: number) => money(n, settings.currency, book);
+  const fmt = (n: number) =>
+    money(n, book ? settings.currency : "Exalted", book);
+  if (market)
+    return (
+      <section className={s.value} aria-live="polite">
+        <div>
+          PoE2 Trade ·{" "}
+          {market.adjusted
+            ? "С поправкой на характеристики"
+            : "Медиана предложений"}
+        </div>
+        <strong>≈ {fmt(market.value)}</strong>
+        <small>
+          {market.low !== market.high &&
+            fmt(market.low) + " – " + fmt(market.high) + " · "}
+          В расчёте {market.count}
+          {market.count < 4 ? " · Мало данных" : ""}
+          {value
+            ? " · " + (estimate ? "StashSage" : "Scout") + " ≈ " + fmt(value)
+            : ""}
+        </small>
+      </section>
+    );
   return (
     <section className={s.value}>
       <div>
@@ -102,10 +149,14 @@ function Valuation({ item, p }: { item: Parsed; p: Panel }) {
           ? "Прогноз StashSage"
           : item.rarity === "Unique"
             ? "Базовая цена · без учёта роллов"
-            : "Estimated Value"}
+            : "Стоимость предмета"}
       </div>
       <strong>
-        {value ? "≈ " + fmt(value) : p.estimating ? "Оценка…" : "Нет оценки"}
+        {value
+          ? "≈ " + fmt(value)
+          : p.estimating || loading
+            ? "Оценка…"
+            : "Недостаточно данных"}
       </strong>
       {estimate ? (
         <small>
@@ -115,25 +166,72 @@ function Valuation({ item, p }: { item: Parsed; p: Panel }) {
         </small>
       ) : (
         <small>
-          {value && book
-            ? "PoE2 Scout · " + age(book)
-            : p.predictionError ||
-              p.issue ||
-              (!book ? "Загрузка цен…" : "Сравните предложения по фильтрам")}
+          {loading
+            ? "Ищу предложения на PoE2 Trade…"
+            : value && book
+              ? "PoE2 Scout · " + age(book)
+              : p.predictionError ||
+                p.issue ||
+                (!book ? "Загрузка цен…" : "Сравните предложения по фильтрам")}
         </small>
       )}
     </section>
   );
 }
 function Details({ item, p }: { item: Parsed; p: Panel }) {
-  const [rows, set] = useState(item.filters);
-  const [broad, mode] = useState(false);
+  const auto = ["Rare", "Magic", "Unique", "Normal"].includes(item.rarity);
+  const [rows, set] = useState(() =>
+    auto ? similar(item.filters) : item.filters,
+  );
+  const [preset, mode] = useState(auto ? 0 : 1);
+  const [submitted, submit] = useState(
+    auto ? { filters: rows, automatic: true } : null,
+  );
+  const [expanded, expand] = useState(false);
+  const [result, receive] = useState<TradeResult>();
+  const [loading, pending] = useState(false);
   const [error, warn] = useState("");
   const league = p.book?.League || p.settings.league;
-  function trade(external: boolean) {
+  useEffect(() => {
+    if (!league || !submitted) return;
+    let active = true;
+    pending(true);
+    const search = (filters: Filter[]) =>
+      window.lens.listings(p.revision!, league, tradeQuery(filters));
+    async function run({ filters, automatic }: NonNullable<typeof submitted>) {
+      try {
+        let data = await search(filters);
+        const fallback =
+          active && automatic && !data.listings.length && wider(filters);
+        if (fallback) {
+          set(fallback);
+          expand(true);
+          data = await search(fallback);
+        }
+        if (active) receive(data);
+      } catch (e) {
+        if (active) warn((e as Error).message.replace(/^.*Error: /, ""));
+      } finally {
+        if (active) pending(false);
+      }
+    }
+    void run(submitted);
+    return () => {
+      active = false;
+    };
+  }, [submitted, league, p.revision]);
+  function changeRows(next: Filter[]) {
+    set(next);
+    submit(null);
+    expand(false);
+    pending(false);
+    receive(undefined);
+    warn("");
+  }
+  const comparison = result && compare(result, item, rows, p.book);
+  function openBrowser() {
     try {
-      window.lens.trade(tradeURL(rows, league), external);
-      warn("");
+      window.lens.trade(tradeURL(rows, league, result?.id));
     } catch (e) {
       warn((e as Error).message);
     }
@@ -152,6 +250,7 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
         <Scale size={18} />
         <span>
           Wraeclast Lens <i> / </i> {league || "PoE 2"}
+          {expanded && " · Поиск расширен"}
         </span>
         <button aria-label="Настройки" onClick={window.lens.settings}>
           <Settings size={17} />
@@ -173,48 +272,61 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
               f={f}
               key={i}
               change={(patch) => {
-                set(rows.map((x, j) => (i === j ? { ...x, ...patch } : x)));
-                warn("");
+                changeRows(
+                  rows.map((x, j) => (i === j ? { ...x, ...patch } : x)),
+                );
               }}
             />
           ))}
         </div>
         <div className={s.mode}>
-          {["Exact Match", "Broad (−10%)"].map((t, i) => (
+          {["Похожие (−10%)", "Exact Match", "Broad (−10%)"].map((t, i) => (
             <button
               key={t}
-              aria-pressed={broad === !!i}
+              aria-pressed={preset === i}
               onClick={() => {
-                mode(!!i);
-                set(
-                  loosen(item.filters, !!i).map((f, j) => ({
-                    ...f,
-                    id: rows[j].id,
-                    enabled: rows[j].enabled,
-                  })),
+                mode(i);
+                changeRows(
+                  i === 0
+                    ? similar(item.filters)
+                    : loosen(item.filters, i === 2).map((f, j) => ({
+                        ...f,
+                        id: rows[j].id,
+                        enabled: preset === 0 ? f.enabled : rows[j].enabled,
+                      })),
                 );
               }}
             >
-              {broad === !!i ? "◈ " : "◇ "}
+              {preset === i ? "◈ " : "◇ "}
               {t}
             </button>
           ))}
         </div>
       </article>
-      <Valuation item={item} p={p} />
+      <Valuation
+        item={item}
+        p={p}
+        market={comparison?.estimate}
+        loading={loading}
+      />
+      {comparison && <Offers key={result?.at} offers={comparison.offers} />}
       {error && <div role="alert">{error}</div>}
       <footer>
         <button
-          disabled={!league || !rows.some((x) => x.enabled)}
-          onClick={() => trade(false)}
+          disabled={loading || !league || !rows.some((x) => x.enabled)}
+          onClick={() => {
+            warn("");
+            receive(undefined);
+            submit({ filters: rows, automatic: false });
+          }}
         >
-          <Search size={16} /> Найти аналоги
+          <Search size={16} /> {loading ? "Ищу аналоги…" : "Найти аналоги"}
         </button>
         <button
           disabled={!league || !rows.some((x) => x.enabled)}
           aria-label="Открыть в браузере"
           title="Открыть в браузере"
-          onClick={() => trade(true)}
+          onClick={openBrowser}
         >
           <ExternalLink size={16} />
         </button>
@@ -233,5 +345,7 @@ export function Card({ p }: { p: Panel }) {
       </div>
     );
   }
-  return <Details p={p} item={item} />;
+  return (
+    <Details key={p.book?.League || p.settings.league} p={p} item={item} />
+  );
 }

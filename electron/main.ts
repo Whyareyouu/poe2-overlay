@@ -16,6 +16,7 @@ import {
 } from "electron";
 import path from "node:path";
 import { backend } from "./backend";
+import { TradeClient } from "./trade";
 import { defaults, type Panel, type Bounds } from "../src/model";
 const resources = app.isPackaged
   ? process.resourcesPath
@@ -100,6 +101,7 @@ function windowFor(hud: boolean) {
 let current: Panel | undefined;
 function cancelPending() {
   revision++;
+  trade.cancel();
   waiting.delete(overlay);
   if (worker) {
     worker.kill();
@@ -228,7 +230,7 @@ function evaluate(text: string, b: Bounds) {
           );
       });
 }
-let trade: BrowserWindow | undefined;
+const trade = new TradeClient();
 function launch() {
   const filename = path.join(app.getPath("userData"), "config.json");
   let cipher = "";
@@ -306,49 +308,24 @@ function launch() {
       MouseY: rect.y,
     });
   });
-  ipcMain.on("trade", (event, url: string, external: boolean) => {
+  ipcMain.handle("listings", async (event, token, league, query) => {
+    if (
+      event.sender !== overlay.webContents ||
+      current?.mode !== "item" ||
+      token !== revision ||
+      league !== (book?.League || settings.league)
+    )
+      throw Error("Карточка устарела");
+    return trade.search(league, query);
+  });
+  ipcMain.on("trade", (event, url: string) => {
     if (
       event.sender !== overlay.webContents ||
       typeof url !== "string" ||
       !url.startsWith("https://www.pathofexile.com/trade2/search/poe2/")
     )
       return;
-    if (external) {
-      void shell.openExternal(url);
-      return;
-    }
-    trade?.close();
-    const w = (trade = new BrowserWindow({
-      width: 1060,
-      height: 800,
-      autoHideMenuBar: true,
-      alwaysOnTop: true,
-      webPreferences: {
-        partition: "persist:trade",
-        nodeIntegration: false,
-        contextIsolation: true,
-        sandbox: true,
-      },
-    }));
-    w.webContents.session.setPermissionRequestHandler((_w, _p, cb) =>
-      cb(false),
-    );
-    w.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-    w.webContents.on("will-navigate", (e, dest) => {
-      if (!dest.startsWith("https://www.pathofexile.com/")) e.preventDefault();
-    });
-    w.webContents.on("before-input-event", (_, input) => {
-      if (input.key === "Escape") w.close();
-    });
-    w.once("closed", () => {
-      if (trade === w) trade = undefined;
-    });
-    void w.loadURL(url).catch(() => {
-      if (!w.isDestroyed()) {
-        w.close();
-        void shell.openExternal(url);
-      }
-    });
+    void shell.openExternal(url).catch(console.error);
   });
   ipcMain.on("ready", (e) => {
     const w = BrowserWindow.fromWebContents(e.sender);
@@ -365,7 +342,6 @@ function launch() {
   ipcMain.on("settings", showSettings);
   preferences = windowFor(false);
   overlay = windowFor(true);
-  overlay.setContentProtection(true);
   const icon = nativeImage.createFromPath(
     path.join(__dirname, "../dist/lens.png"),
   );
@@ -382,12 +358,6 @@ function launch() {
     path.join(resources, "lens.exe"),
     app.getPath("userData"),
     ({ kind, data, error }) => {
-      if (kind === "focus") {
-        if (!data) {
-          trade?.close();
-        }
-        return;
-      }
       if (kind === "hide") return hide();
       if (kind === "click") {
         if (!current || !data) return;
@@ -396,7 +366,11 @@ function launch() {
           y: data.bounds.MouseY,
         });
         const rect = overlay.getContentBounds();
-        overlay.webContents.send("overlay-click", point.x - rect.x, point.y - rect.y);
+        overlay.webContents.send(
+          "overlay-click",
+          point.x - rect.x,
+          point.y - rect.y,
+        );
         return;
       }
       if (kind === "item" && !current) return;
@@ -413,7 +387,10 @@ function launch() {
         return;
       }
       if (kind === "checking") {
-        show({ mode: "message", text: "Читаю описание предмета…", settings }, data.bounds);
+        show(
+          { mode: "message", text: "Читаю описание предмета…", settings },
+          data.bounds,
+        );
         return;
       }
       if (kind === "item") evaluate(data.text, data.bounds);

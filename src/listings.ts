@@ -1,0 +1,214 @@
+import { loosen, modifier, plainText, type Filter, type Parsed } from "./item";
+import type { Book } from "./price";
+
+type Mod = string | { description: string; hash?: string };
+type TradeItem = {
+  ilvl?: number;
+  name?: string;
+  typeLine?: string;
+  extended?: Record<string, unknown>;
+  properties?: { name: string; values: [string, number][] }[];
+} & Partial<
+  Record<
+    | "explicitMods"
+    | "implicitMods"
+    | "runeMods"
+    | "enchantMods"
+    | "craftedMods"
+    | "fracturedMods"
+    | "desecratedMods",
+    Mod[]
+  >
+>;
+export type Listing = {
+  item: TradeItem;
+  listing: {
+    account?: { name?: string };
+    indexed?: string;
+    price?: { amount: number; currency: string };
+  };
+};
+export type TradeResult = { id: string; at: number; listings: Listing[] };
+
+const mainStats = ["dps", "es", "ar", "ev", "block", "spirit"];
+// Exact copies of six-affix rares are uncommon. Keep the base, rarity,
+// corruption and up to three numeric filters, preferring total defences/DPS.
+export function similar(filters: Filter[]) {
+  const relevant = filters.filter((f) => f.enabled && f.min && f.min > 0);
+  const primary = relevant
+    .filter((f) => mainStats.includes(f.id))
+    .sort((a, b) => b.min! - a.min!)
+    .slice(0, 2);
+  const extra = relevant.filter(
+    (f) =>
+      f.group === "stat" &&
+      f.tag !== "rune" &&
+      f.tag !== "implicit" &&
+      !(
+        primary.length &&
+        /increased (Armour|Evasion|Energy Shield|Physical Damage)|maximum Energy Shield/i.test(
+          f.label,
+        )
+      ),
+  );
+  const selected = new Set([...primary, ...extra].slice(0, 3));
+  return loosen(filters, true).map((f, i) => {
+    if (f.group === "stat" || f.group === "equipment_filters")
+      f.enabled = selected.has(filters[i]);
+    return f;
+  });
+}
+
+// Only relax an automatic search. Keep at least one numeric characteristic.
+export function wider(filters: Filter[]) {
+  const active = filters.filter(
+    (f) => f.enabled && (f.group === "stat" || f.group === "equipment_filters"),
+  );
+  if (active.length < 2) return;
+  const drop = active.filter((f) => f.group === "stat").at(-1) ?? active.at(-1);
+  return filters.map((f) => (f === drop ? { ...f, enabled: false } : f));
+}
+
+const currencies: Record<string, string> = {
+  vaal: "Vaal Orb",
+  regal: "Regal Orb",
+  alch: "Orb of Alchemy",
+  annul: "Orb of Annulment",
+  aug: "Orb of Augmentation",
+  transmute: "Orb of Transmutation",
+  mirror: "Mirror of Kalandra",
+};
+function inExalts(amount: number, currency: string, book?: Book) {
+  if (currency === "exalted") return amount;
+  if (!book) return;
+  const rate =
+    book.Rates[currency] / book.Rates.exalted ||
+    book.Prices[currencies[currency]];
+  if (rate > 0 && Number.isFinite(rate)) return amount * rate;
+}
+
+const propertyId: Record<string, string> = {
+  "Energy Shield": "es",
+  Armour: "ar",
+  "Evasion Rating": "ev",
+  Evasion: "ev",
+  Spirit: "spirit",
+  "Block Chance": "block",
+  "Attacks per Second": "aps",
+  "Critical Hit Chance": "crit",
+  Quality: "quality",
+};
+function stats(item: TradeItem) {
+  const values = new Map<string, number>();
+  const lines: string[] = [];
+  for (const id of [...mainStats, "edps", "pdps", "aps", "crit"]) {
+    const n = item.extended?.[id];
+    if (typeof n === "number") values.set(id, n);
+  }
+  for (const p of Array.isArray(item.properties) ? item.properties : []) {
+    if (typeof p?.name !== "string") continue;
+    const name = plainText(p.name);
+    const raw = p.values?.[0]?.[0];
+    if (!raw) continue;
+    const value = Number.parseFloat(raw);
+    if (propertyId[name] && Number.isFinite(value))
+      values.set(propertyId[name], value);
+    lines.push(name + " · " + raw);
+  }
+  for (const tag of [
+    "explicit",
+    "implicit",
+    "rune",
+    "enchant",
+    "crafted",
+    "fractured",
+    "desecrated",
+  ] as const) {
+    const mods = item[`${tag}Mods`];
+    if (!Array.isArray(mods)) continue;
+    for (const m of mods) {
+      const description = typeof m === "string" ? m : m?.description;
+      if (typeof description !== "string") continue;
+      const line = plainText(description);
+      lines.push(line);
+      const f = modifier(line, tag);
+      const id =
+        typeof m !== "string" && typeof m.hash === "string"
+          ? m.hash.replace(/^stat\./, "")
+          : f.id;
+      if (id && f.min != null) values.set(id, f.min);
+    }
+  }
+  return { values, lines };
+}
+
+export function compare(
+  result: TradeResult,
+  item: Parsed,
+  rows: Filter[],
+  book?: Book,
+) {
+  const targets = rows.flatMap((f, i) => {
+    const n = item.filters[i].min;
+    return f.enabled &&
+      n &&
+      (f.group === "stat" ||
+        (f.group === "equipment_filters" && f.id !== "rune_sockets"))
+      ? [{ id: f.id, n }]
+      : [];
+  });
+  const prices: number[] = [];
+  const offers = [];
+  for (const entry of result.listings) {
+    const price = entry?.listing?.price;
+    if (
+      typeof price?.currency !== "string" ||
+      !price.currency ||
+      !Number.isFinite(price.amount) ||
+      price.amount <= 0 ||
+      !entry.item
+    )
+      continue;
+    const { values, lines } = stats(entry.item);
+    const differences = targets.flatMap(({ id, n }) => {
+      const other = values.get(id);
+      return other == null ? [] : [(other - n) / Math.abs(n)];
+    });
+    const delta = differences.length
+      ? differences.reduce((a, b) => a + b, 0) / differences.length
+      : undefined;
+    const ex = inExalts(price.amount, price.currency, book);
+    // Heuristic, not a fitted model. At -10% a 20 ex ask implies ~27 ex.
+    // Cap the multiplier so a single unusual roll cannot dominate.
+    if (ex && item.count === 1 && (!targets.length || delta != null)) {
+      const factor = Math.min(1.5, Math.max(0.65, (1 - (delta ?? 0)) ** 3));
+      prices.push(ex * factor);
+    }
+    offers.push({
+      price,
+      delta,
+      lines,
+      quality: values.get("quality"),
+      ilvl: typeof entry.item.ilvl === "number" ? entry.item.ilvl : undefined,
+      account:
+        typeof entry.listing.account?.name === "string"
+          ? entry.listing.account.name
+          : undefined,
+      indexed: entry.listing.indexed,
+      name: [entry.item.name, entry.item.typeLine].filter(Boolean).join(" "),
+    });
+  }
+  prices.sort((a, b) => a - b);
+  const mid = Math.floor(prices.length / 2);
+  const estimate = prices.length
+    ? {
+        value: (prices[mid] + prices[prices.length - 1 - mid]) / 2,
+        low: prices[Math.floor(prices.length / 4)],
+        high: prices[prices.length - 1 - Math.floor(prices.length / 4)],
+        count: prices.length,
+        adjusted: targets.length > 0,
+      }
+    : undefined;
+  return { offers, estimate };
+}
+export type Comparison = ReturnType<typeof compare>;

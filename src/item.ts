@@ -31,7 +31,7 @@ for (const stat of stats) {
   byText.set(k, ids);
 }
 const num = /[+-]?\d+(?:\.\d+)?/g;
-function modifier(line: string, tag: string): Filter {
+export function modifier(line: string, tag: string): Filter {
   const range = line.match(
     /([+-]?\d+(?:\.\d+)?)\(([+-]?\d+(?:\.\d+)?)-([+-]?\d+(?:\.\d+)?)\)/,
   );
@@ -81,12 +81,15 @@ const mean = (ranges?: ItemDamageRange[]) =>
     (s, r) => s + (r.min + (Number.isFinite(r.max) ? r.max! : r.min)) / 2,
     0,
   ) ?? 0;
-export function parse(text: string): Parsed {
-  const input = text
+export function plainText(text: string) {
+  return text
     .replace(/\r/g, "")
     .replace(/\[([^\]|]+)\|([^\]]+)\]/g, "$2")
     .replace(/\[([^\]]+)\]/g, "$1")
     .trim();
+}
+export function parse(text: string): Parsed {
+  const input = plainText(text);
   const item = new PoE2ItemParser(input).getItem();
   const rarity = item.itemRarity ?? "";
   const names = item.itemName.lines.map((s) => s.trim()).filter(Boolean);
@@ -246,7 +249,7 @@ export function loosen(filters: Filter[], broad: boolean) {
     };
   });
 }
-export function tradeURL(filters: Filter[], league: string) {
+export function tradeQuery(filters: Filter[]) {
   const grouped: Record<string, { filters: Record<string, unknown> }> = {};
   const mods: object[] = [];
   const query: Record<string, unknown> = {
@@ -269,10 +272,15 @@ export function tradeURL(filters: Filter[], league: string) {
     if (f.group === "stat") mods.push({ id: f.id, value, disabled: false });
     else (grouped[f.group] ??= { filters: {} }).filters[f.id] = value;
   }
+  grouped.trade_filters = { filters: { collapse: { option: "true" } } };
+  return { query, sort: { price: "asc" } };
+}
+export function tradeURL(filters: Filter[], league: string, id?: string) {
   return (
     "https://www.pathofexile.com/trade2/search/poe2/" +
     encodeURIComponent(league) +
-    "?q=" +
-    encodeURIComponent(JSON.stringify({ query, sort: { price: "asc" } }))
+    (id
+      ? "/" + encodeURIComponent(id)
+      : "?q=" + encodeURIComponent(JSON.stringify(tradeQuery(filters))))
   );
 }

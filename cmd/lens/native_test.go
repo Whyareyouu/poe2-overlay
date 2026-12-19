@@ -2,8 +2,33 @@ package main
 
 import (
 	"runtime"
+	"slices"
 	"testing"
+
+	"github.com/lxn/win"
 )
+
+func TestDismissButtons(t *testing.T) {
+	for _, tt := range []struct {
+		keys []uintptr
+		want uint8
+	}{
+		{[]uintptr{win.VK_ESCAPE}, dismissKey},
+		{[]uintptr{win.VK_MENU, win.VK_TAB}, dismissKey},
+		{[]uintptr{win.VK_TAB}, 0},
+		{[]uintptr{win.VK_MENU, 'E'}, 0},
+		{[]uintptr{win.VK_SNAPSHOT}, 0},
+		{[]uintptr{win.VK_MENU, win.VK_SNAPSHOT}, 0},
+		{[]uintptr{win.VK_LWIN, win.VK_SHIFT, 'S'}, 0},
+		{[]uintptr{win.VK_F12}, 0},
+		{[]uintptr{win.VK_LBUTTON}, 2},
+	} {
+		got := buttonMask(func(k uintptr) bool { return slices.Contains(tt.keys, k) })
+		if got != tt.want {
+			t.Errorf("%v: got %d, want %d", tt.keys, got, tt.want)
+		}
+	}
+}
 
 func TestScanConflictKeepsItemHotkey(t *testing.T) {
 	runtime.LockOSThread()

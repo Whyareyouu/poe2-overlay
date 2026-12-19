@@ -1,0 +1,83 @@
+import { useState } from "react";
+import { ChevronRight } from "lucide-react";
+import type { Comparison } from "./listings";
+import s from "./card.module.css";
+
+function elapsed(indexed?: string) {
+  const min = Math.max(
+    0,
+    Math.floor((Date.now() - Date.parse(indexed ?? "")) / 60000),
+  );
+  if (!Number.isFinite(min)) return "—";
+  if (min < 1) return "сейчас";
+  if (min < 60) return min + " мин";
+  if (min < 1440) return Math.floor(min / 60) + " ч";
+  return Math.floor(min / 1440) + " д";
+}
+
+export function Offers({ offers }: Pick<Comparison, "offers">) {
+  const [open, select] = useState(-1);
+  if (!offers.length)
+    return (
+      <div className={s.empty}>
+        Нет предложений с ценой. Отключите часть фильтров и повторите поиск.
+      </div>
+    );
+  return (
+    <section className={s.offers} aria-label="Объявления PoE2 Trade">
+      <div className={s.head}>
+        <span>Цена · {offers.length}</span>
+        <span title="Среднее отличие характеристик аналога от вашей вещи">
+          Статы
+        </span>
+        <span>iLvl</span>
+        <span>Кач.</span>
+        <span>Продавец</span>
+        <span>На сайте</span>
+      </div>
+      {offers.map(
+        ({ price, delta, quality, ilvl, account, indexed, lines, name }, i) => {
+          const percent = delta == null ? null : Math.round(delta * 100);
+          return (
+            <div key={i}>
+              <button
+                className={s.offer}
+                aria-expanded={open === i}
+                onClick={() => select(open === i ? -1 : i)}
+              >
+                <span>
+                  <ChevronRight size={13} />
+                  {price.amount}{" "}
+                  {price.currency === "exalted"
+                    ? "ex"
+                    : price.currency === "divine"
+                      ? "div"
+                      : price.currency === "chaos"
+                        ? "c"
+                        : price.currency}
+                </span>
+                <span title="Характеристики аналога относительно вашей вещи">
+                  {percent == null
+                    ? "—"
+                    : (percent > 0 ? "+" : "") + percent + "%"}
+                </span>
+                <span>{ilvl ?? "—"}</span>
+                <span>{quality == null ? "—" : quality + "%"}</span>
+                <span title={account}>{account || "—"}</span>
+                <span title={indexed}>{elapsed(indexed)}</span>
+              </button>
+              {open === i && (
+                <div className={s.mods}>
+                  <strong>{name}</strong>
+                  {lines.map((l, j) => (
+                    <div key={j}>{l}</div>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        },
+      )}
+    </section>
+  );
+}

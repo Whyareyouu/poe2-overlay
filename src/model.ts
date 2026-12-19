@@ -38,7 +38,12 @@ export type Bridge = {
   listen: (fn: (panel: Panel) => void) => void;
   save: (s: Settings, key: string, remove: boolean) => Promise<void>;
   demo: () => void;
-  trade: (url: string, external: boolean) => void;
+  listings: (
+    token: number,
+    league: string,
+    query: ReturnType<typeof import("./item").tradeQuery>,
+  ) => Promise<import("./listings").TradeResult>;
+  trade: (url: string) => void;
   close: () => void;
   settings: () => void;
 };
