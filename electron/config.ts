@@ -7,7 +7,6 @@ export function validate(data: Settings) {
     [data.scale, 0.65, 1.5],
     [data.opacity, 0.35, 1],
     [data.floor, 0, 1e12],
-    [data.seconds, 0, 600],
   ]) {
     if (!Number.isFinite(value) || value < min || value > max)
       throw Error("Значение вне допустимого диапазона");

@@ -214,16 +214,7 @@ export function Settings({ p }: { p: Panel }) {
                   onChange={(e) => patch({ opacity: +e.target.value })}
                 />
               </label>
-              <label>
-                Скрыть через, сек. (0 — вручную)
-                <input
-                  type="number"
-                  min="0"
-                  max="600"
-                  value={draft.seconds}
-                  onChange={(e) => patch({ seconds: +e.target.value })}
-                />
-              </label>
+              <p>Оверлей закрывается по Esc или клику за его пределами.</p>
               <label>
                 Минимальная цена награды, ex
                 <input

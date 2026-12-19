@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ExternalLink, Scale, Settings, X, Search } from "lucide-react";
+import { ExternalLink, Scale, Settings, Search } from "lucide-react";
 import { parse, loosen, tradeURL, type Filter, type Parsed } from "./item";
 import { age, money, quote } from "./price";
 import type { Panel } from "./model";
@@ -155,9 +155,6 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
         </span>
         <button aria-label="Настройки" onClick={window.lens.settings}>
           <Settings size={17} />
-        </button>
-        <button aria-label="Закрыть" onClick={window.lens.close}>
-          <X size={18} />
         </button>
       </header>
       <article>

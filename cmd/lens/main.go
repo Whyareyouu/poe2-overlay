@@ -14,6 +14,7 @@ import (
 )
 
 type command struct {
+	Visible                           bool
 	ID                                int
 	Op, Item, Scan, League, Key, Text string
 }
@@ -66,6 +67,13 @@ func main() {
 				return
 			}
 			switch c.Op {
+			case "watch":
+				h.visible = c.Visible
+				if !c.Visible {
+					h.generation.Add(1)
+				}
+				h.buttons = pressedButtons()
+				emit("response", c.ID, nil, nil)
 			case "bind":
 				emit("response", c.ID, nil, h.configure(c.Item, c.Scan))
 			case "book", "cache", "predict":

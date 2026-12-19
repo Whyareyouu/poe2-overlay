@@ -54,8 +54,7 @@ let tray: Tray,
   preferences: BrowserWindow,
   overlay: BrowserWindow,
   go: ReturnType<typeof backend>;
-let timer: NodeJS.Timeout | undefined,
-  revision = 0;
+let revision = 0;
 let quitting = false;
 const waiting = new Map<BrowserWindow, Panel>();
 const ready = new Set<BrowserWindow>();
@@ -92,30 +91,32 @@ function windowFor(hud: boolean) {
   w.on("close", (e) => {
     if (!quitting) {
       e.preventDefault();
-      w.hide();
+      if (!hud) w.hide();
     }
   });
   void w.loadFile(path.join(__dirname, "../dist/index.html"));
   return w;
 }
 let current: Panel | undefined;
-function hide() {
-  current = undefined;
+function cancelPending() {
   revision++;
-  clearTimeout(timer);
   waiting.delete(overlay);
-  overlay?.hide();
   if (worker) {
     worker.kill();
     worker = undefined;
   }
 }
+function hide() {
+  cancelPending();
+  current = undefined;
+  overlay.hide();
+  void go.call("watch", { visible: false }).catch(console.error);
+}
 function showSettings() {
-  hide();
   panel(preferences, { mode: "settings", text: "", settings });
   preferences.show();
 }
-function show(p: Panel, b?: Bounds, loading = false) {
+function show(p: Panel, b?: Bounds) {
   const game = b
     ? screen.screenToDipRect(null, {
         x: b.X,
@@ -143,14 +144,12 @@ function show(p: Panel, b?: Bounds, loading = false) {
   );
   overlay.setIgnoreMouseEvents(full || p.mode === "message");
   overlay.setOpacity(settings.opacity);
+  if (!current) void go.call("watch", { visible: true }).catch(console.error);
   current = p;
   panel(overlay, p);
   overlay.setAlwaysOnTop(true, "screen-saver");
   overlay.showInactive();
   overlay.moveTop();
-  clearTimeout(timer);
-  if (settings.seconds && !loading)
-    timer = setTimeout(hide, settings.seconds * 1000);
 }
 function message(text: string, b?: Bounds) {
   show({ mode: "message", text, settings }, b);
@@ -164,7 +163,7 @@ function runScan(image: string, b: Bounds) {
   const task = (worker = utilityProcess.fork(
     path.join(__dirname, "scanner.cjs"),
   ));
-  show({ mode: "message", text: "Распознавание наград…", settings }, b, true);
+  show({ mode: "message", text: "Распознавание наград…", settings }, b);
   const timeout = setTimeout(() => {
     answered = true;
     if (revision === id)
@@ -290,13 +289,12 @@ function launch() {
     Object.assign(settings, next);
     cipher = encrypted;
     apiKey = remove ? "" : key || apiKey;
-    hide();
     panel(preferences, { mode: "settings", text: "", settings });
     void refresh();
   });
   ipcMain.on("demo", (e) => {
     if (e.sender !== preferences.webContents) return;
-    hide();
+    cancelPending();
     const area = screen.getDisplayMatching(preferences.getBounds()).workArea;
     const rect = screen.dipToScreenRect(preferences, area);
     evaluate(example, {
@@ -386,13 +384,23 @@ function launch() {
     ({ kind, data, error }) => {
       if (kind === "focus") {
         if (!data) {
-          hide();
           trade?.close();
         }
         return;
       }
-      hide();
-      if (kind === "hide") return;
+      if (kind === "hide") return hide();
+      if (kind === "click") {
+        if (!current || !data) return;
+        const point = screen.screenToDipPoint({
+          x: data.bounds.MouseX,
+          y: data.bounds.MouseY,
+        });
+        const rect = overlay.getContentBounds();
+        overlay.webContents.send("overlay-click", point.x - rect.x, point.y - rect.y);
+        return;
+      }
+      if (kind === "item" && !current) return;
+      cancelPending();
       if (kind === "warning") {
         console.warn(error);
         message(error);
@@ -405,7 +413,7 @@ function launch() {
         return;
       }
       if (kind === "checking") {
-        show({ mode: "message", text: "Читаю описание предмета…", settings }, data.bounds, true);
+        show({ mode: "message", text: "Читаю описание предмета…", settings }, data.bounds);
         return;
       }
       if (kind === "item") evaluate(data.text, data.bounds);

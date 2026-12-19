@@ -13,7 +13,6 @@ export const defaults = {
   currency: "Auto",
   scale: 1,
   opacity: 0.97,
-  seconds: 20,
   floor: 0,
   ritual: true,
   seer: true,

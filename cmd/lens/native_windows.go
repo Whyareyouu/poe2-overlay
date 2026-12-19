@@ -9,6 +9,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -63,6 +64,9 @@ func parse(s string) (chord, error) {
 }
 
 type hotkeys struct {
+	visible    bool
+	copying    atomic.Bool
+	buttons    uint8
 	keys       [2]chord
 	bound      [2]bool
 	last       win.HWND
@@ -148,10 +152,37 @@ func geometry(w win.HWND) (bounds, bool) {
 	}
 	return bounds{int(p.X), int(p.Y), int(r.Right), int(r.Bottom), int(mouse.X), int(mouse.Y)}, true
 }
+func pressedButtons() (mask uint8) {
+	for i, key := range [...]uintptr{27, 1, 2, 4} {
+		if down(key) {
+			mask |= 1 << i
+		}
+	}
+	return
+}
+
+func (h *hotkeys) checkDismiss() {
+	if !h.visible {
+		return
+	}
+	now := pressedButtons()
+	pressed := now &^ h.buttons
+	h.buttons = now
+	if pressed&1 != 0 {
+		h.generation.Add(1)
+		emit("hide", 0, nil, nil)
+	} else if pressed != 0 {
+		var p win.POINT
+		if win.GetCursorPos(&p) {
+			emit("click", 0, map[string]any{"bounds": bounds{MouseX: int(p.X), MouseY: int(p.Y)}}, nil)
+		}
+	}
+}
+
 func (h *hotkeys) tick() {
+	h.checkDismiss()
 	w := win.GetForegroundWindow()
 	if w != h.last {
-		h.generation.Add(1)
 		h.release()
 		h.last = w
 		active := game(w)
@@ -164,10 +195,6 @@ func (h *hotkeys) tick() {
 			}
 		}
 	}
-	if (h.bound[0] || h.bound[1]) && down(27) {
-		h.generation.Add(1)
-		emit("hide", 0, nil, nil)
-	}
 	var msg win.MSG
 	for win.PeekMessage(&msg, 0, 0, 0, 1) {
 		if msg.Message != 0x0312 || msg.WParam < 1 || msg.WParam > 2 || !h.bound[msg.WParam-1] || w != win.GetForegroundWindow() {
@@ -178,12 +205,23 @@ func (h *hotkeys) tick() {
 			emit("warning", 0, nil, errors.New("Не удалось определить размеры окна PoE 2"))
 			continue
 		}
+		if msg.WParam == 1 && h.copying.Swap(true) {
+			continue
+		}
 		ticket := h.generation.Add(1)
 		switch msg.WParam {
 		case 1:
 			emit("checking", 0, map[string]any{"bounds": b}, nil)
-			text, err := copyItem(w)
-			emit("item", 0, map[string]any{"bounds": b, "text": text}, err)
+			go func() {
+				defer h.copying.Store(false)
+				// OpenClipboard and CloseClipboard must run on the same thread.
+				runtime.LockOSThread()
+				defer runtime.UnlockOSThread()
+				text, err := copyItem(w, func() bool { return ticket == h.generation.Load() })
+				if ticket == h.generation.Load() {
+					emit("item", 0, map[string]any{"bounds": b, "text": text}, err)
+				}
+			}()
 		case 2:
 			img, err := screenshot.CaptureRect(image.Rect(b.X, b.Y, b.X+b.Width, b.Y+b.Height))
 			if err != nil {
@@ -239,11 +277,11 @@ func sendCopy() bool {
 }
 
 // Poll only metadata. Read the new clipboard text once while the game has focus.
-func copyItem(w win.HWND) (string, error) {
+func copyItem(w win.HWND, active func() bool) (string, error) {
 	focus := errors.New("Игра потеряла фокус. Повторите проверку в окне PoE 2.")
 	deadline := time.Now().Add(3 * time.Second)
 	for down(18) || down(16) || down(17) {
-		if win.GetForegroundWindow() != w {
+		if !active() || win.GetForegroundWindow() != w {
 			return "", focus
 		}
 		if time.Now().After(deadline) {
@@ -252,7 +290,7 @@ func copyItem(w win.HWND) (string, error) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	time.Sleep(25 * time.Millisecond)
-	if win.GetForegroundWindow() != w {
+	if !active() || win.GetForegroundWindow() != w {
 		return "", focus
 	}
 	prior, _, _ := sequence.Call()
@@ -263,7 +301,7 @@ func copyItem(w win.HWND) (string, error) {
 	changed := false
 	for time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
-		if win.GetForegroundWindow() != w {
+		if !active() || win.GetForegroundWindow() != w {
 			return "", focus
 		}
 		next, _, _ := sequence.Call()

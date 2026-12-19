@@ -5,7 +5,7 @@ const { mkdirSync, writeFileSync, readFileSync } = require("node:fs");
 const { PNG } = require("pngjs");
 const assert = require("node:assert/strict");
 const { once } = require("node:events");
-const root = resolve("release/win-unpacked/resources/app.asar");
+const root = resolve(process.argv.includes("--local") ? "." : "release/win-unpacked/resources/app.asar");
 const dir = resolve(".tmp/smoke");
 mkdirSync(dir, { recursive: true });
 app.setPath("userData", dir);
@@ -28,7 +28,6 @@ app
       ritual: true,
       seer: true,
       expedition: true,
-      seconds: 20,
       startup: false,
       floor: 0,
     };
@@ -49,6 +48,22 @@ app
     });
     await w.loadFile(join(root, "dist/index.html"));
     await ready;
+    async function checkDismiss(selector) {
+      const [x, y] = await w.webContents.executeJavaScript(
+        `(() => { const r = document.querySelector("${selector}").getBoundingClientRect(); return [r.left + 3, r.top + 3] })()`
+      );
+      let closes = 0;
+      const count = () => closes++;
+      ipcMain.on("close", count);
+      w.webContents.send("overlay-click", x, y);
+      await w.webContents.executeJavaScript("true");
+      assert.equal(closes, 0);
+      const closed = once(ipcMain, "close");
+      w.webContents.send("overlay-click", 0, 0);
+      await closed;
+      assert.equal(closes, 1);
+      ipcMain.off("close", count);
+    }
     const book = {
       League: "Standard",
       Prices: { Cursecarver: 600 },
@@ -95,6 +110,7 @@ app
         "document.querySelector('footer').getBoundingClientRect().bottom<=innerHeight+1 && document.body.scrollWidth<=innerWidth+1",
       );
       assert.ok(fits, "card overflow at scale " + scale);
+      await checkDismiss("footer button");
     }
     w.webContents.send("panel", {
       settings,
@@ -113,6 +129,7 @@ app
       ),
       "2d",
     );
+    await checkDismiss("[data-best=true]");
     const worker = utilityProcess.fork(join(root, "out/scanner.cjs"));
     const scene = new PNG({ width: 2560, height: 1440 });
     const anchor = PNG.sync.read(

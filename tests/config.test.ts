@@ -9,7 +9,6 @@ test("settings handle valid user and reject invalid values", () => {
     { floor: -1 },
     { opacity: 2 },
     { scale: NaN },
-    { seconds: 601 },
     { currency: "Bitcoin" },
     { startup: "yes" },
   ]) {
