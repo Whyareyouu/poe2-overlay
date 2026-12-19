@@ -1,7 +1,7 @@
 import { PoE2ItemParser, type ItemDamageRange } from "poe-item-parser";
 import bases from "../data/bases.json";
 import stats from "../data/trade-stats.json";
-import { modCounts, partsFor, totals } from "./totals";
+import { isAffix, modCounts, partsFor, totals } from "./totals";
 export type Filter = {
   label: string;
   id: string;
@@ -18,6 +18,7 @@ export type Filter = {
   detail?: string;
   variant?: string;
   sumIds?: string[];
+  affixKey?: string;
 };
 export type Parsed = {
   name: string;
@@ -46,6 +47,14 @@ for (const stat of stats) {
     variants.set(key(stat.text), stat.text);
 }
 const num = /[+-]?\d+(?:\.\d+)?/g;
+function withoutSource(line: string) {
+  return line
+    .replace(/ — Unscalable Value$/i, "")
+    .replace(
+      /(?: \((?:implicit|rune|enchant|desecrated|fractured|crafted|augmented)\))+$/i,
+      "",
+    );
+}
 export function modifier(line: string, tag: string): Filter {
   const range = line.match(
     /([+-]?\d+(?:\.\d+)?)\(([+-]?\d+(?:\.\d+)?)-([+-]?\d+(?:\.\d+)?)\)/,
@@ -54,12 +63,7 @@ export function modifier(line: string, tag: string): Filter {
     /\([+-]?\d+(?:\.\d+)?-[+-]?\d+(?:\.\d+)?\)/g,
     "",
   );
-  let label = stripped
-    .replace(/ — Unscalable Value$/i, "")
-    .replace(
-      / (?:\((implicit|rune|enchant|desecrated|fractured|crafted|augmented)\))+$/,
-      "",
-    );
+  let label = withoutSource(stripped);
   const neg = /^(Lose |.*\breduced )/i.test(label);
   if (neg)
     label = label
@@ -85,6 +89,16 @@ export function modifier(line: string, tag: string): Filter {
     );
   const variant =
     value != null && ids?.length ? variants.get(template) : undefined;
+  // Match the entire stat, including units and conditions. Source prefixes
+  // differ between Trade IDs even when the rolls contribute to one stat.
+  const affixKey =
+    isAffix(tag) &&
+    nums.length === 1 &&
+    (ids || byText.has("explicit|" + template)) &&
+    !ids?.some((id) => id.includes("|")) &&
+    !/\b(more|less)\b/i.test(template)
+      ? "affix:" + template
+      : undefined;
   return {
     label: stripped,
     detail: stripped !== line ? line : undefined,
@@ -92,6 +106,7 @@ export function modifier(line: string, tag: string): Filter {
     alternatives: ids,
     group: "stat",
     tag,
+    affixKey,
     variant,
     parts: partsFor(template) ?? (variant ? [variant] : undefined),
     min: value,
@@ -112,29 +127,42 @@ function modHeader(line: string) {
   return { tag, tiers: side ? [side + tier] : undefined };
 }
 
-function appendMod(mods: Filter[], f: Filter) {
-  // Advanced copy splits a hybrid roll into separate affixes. Trade
-  // indexes their combined value under the same stat identifier.
-  if (!f.tiers || !f.id || f.min == null || f.label.match(num)?.length !== 1) {
-    mods.push(f);
-    return;
+export function mergeAffixes(mods: Filter[]): Filter[] {
+  const groups = new Map<string | Filter, Filter[]>();
+  for (const f of mods) {
+    const key = f.affixKey ?? f;
+    const group = groups.get(key);
+    if (group) group.push(f);
+    else groups.set(key, [f]);
   }
-  const prev = mods.find((m) => m.id === f.id && m.tag === f.tag && m.tiers);
-  if (!prev?.tiers || prev.min == null) {
-    mods.push(f);
-    return;
-  }
-  const sum = Number((prev.min + f.min).toFixed(3));
-  prev.detail = [prev.detail ?? prev.label, f.detail ?? f.label].join("\n");
-  prev.min = sum;
-  prev.label = prev.label.replace(
-    num,
-    (n) =>
-      (n.startsWith("+") && sum >= 0 ? "+" : "") +
-      (/\breduced\b|^Lose /i.test(prev.label) ? Math.abs(sum) : sum),
-  );
-  prev.tiers.push(...f.tiers);
-  prev.roll = undefined;
+  return [...groups.values()].map((sources) => {
+    const first = sources[0];
+    if (sources.length === 1) return first;
+    const min = Number(sources.reduce((sum, f) => sum + f.min!, 0).toFixed(3));
+    const ids = [...new Set(sources.flatMap((f) => f.alternatives ?? []))];
+    const mixed = sources.some((f) => f.tag !== first.tag);
+    const base = sources.find((f) => f.id) ?? first;
+    let label = withoutSource(first.label);
+    if (min >= 0)
+      label = label
+        .replace(/^Lose /i, "Gain ")
+        .replace(/\breduced /i, "increased ");
+    const amount = /\breduced\b|^Lose /i.test(label) ? -min : min;
+    return {
+      ...base,
+      min,
+      label: label.replace(
+        num,
+        (n) => (n.startsWith("+") && amount >= 0 ? "+" : "") + amount,
+      ),
+      tiers: sources.flatMap((f) => f.tiers ?? []),
+      detail: sources
+        .map((f) => [...(f.tiers ?? []), f.detail ?? f.label].join(" · "))
+        .join("\n"),
+      roll: undefined,
+      sumIds: mixed && ids.length ? ids : undefined,
+    };
+  });
 }
 const mean = (ranges?: ItemDamageRange[]) =>
   ranges?.reduce(
@@ -296,9 +324,13 @@ export function parse(text: string): Parsed {
           !line.includes(":") &&
           rarity !== "Currency")
       )
-        appendMod(mods, f);
+        mods.push(f);
     }
-    filters.push(...mods, ...totals(mods), ...modCounts(mods, rarity, input));
+    filters.push(
+      ...mergeAffixes(mods),
+      ...totals(mods),
+      ...modCounts(mods, rarity, input),
+    );
   }
   if (["Rare", "Magic", "Unique", "Normal"].includes(rarity))
     option(

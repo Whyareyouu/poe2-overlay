@@ -86,17 +86,19 @@ export function totals(mods: Filter[]): Filter[] {
   return result;
 }
 
+export function isAffix(tag?: string) {
+  return (
+    !!tag && ["explicit", "crafted", "fractured", "desecrated"].includes(tag)
+  );
+}
+
 export function modCounts(
   mods: Filter[],
   rarity: string,
   text: string,
 ): Filter[] {
   if (rarity !== "Rare" && rarity !== "Magic") return [];
-  const affixes = mods.filter(
-    (f) =>
-      f.tag &&
-      ["explicit", "crafted", "fractured", "desecrated"].includes(f.tag),
-  );
+  const affixes = mods.filter((f) => isAffix(f.tag));
   const headers = text.match(/^\{[^}\n]*(?:Prefix|Suffix) Modifier[^}\n]*\}/gm);
   const result: Filter[] = [];
   function count(kind: string, min: number, approximate: boolean) {

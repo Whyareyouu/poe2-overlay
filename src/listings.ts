@@ -1,4 +1,11 @@
-import { loosen, modifier, plainText, type Filter, type Parsed } from "./item";
+import {
+  loosen,
+  mergeAffixes,
+  modifier,
+  plainText,
+  type Filter,
+  type Parsed,
+} from "./item";
 import type { Book } from "./price";
 import { overlaps, totals } from "./totals";
 
@@ -152,16 +159,14 @@ function stats(item: TradeItem) {
       const description = typeof m === "string" ? m : m?.description;
       if (typeof description !== "string") continue;
       const line = plainText(description);
+      const f = modifier(line, tag);
       if (typeof m !== "string" && Array.isArray(m.mods)) {
-        const labels = m.mods.flatMap((mod) =>
+        f.tiers = m.mods.flatMap((mod) =>
           typeof mod?.tier === "string" && /^[PS]\d+$/.test(mod.tier)
             ? [mod.tier]
             : [],
         );
-        if (labels.length) tiers.set(lines.length, labels);
       }
-      lines.push(line);
-      const f = modifier(line, tag);
       modsForTotals.push(f);
       const id =
         typeof m !== "string" && typeof m.hash === "string"
@@ -172,6 +177,11 @@ function stats(item: TradeItem) {
         if (f.variant) values.set(f.id, f.min);
       }
     }
+  }
+  for (const f of mergeAffixes(modsForTotals)) {
+    if (f.affixKey && f.min != null) values.set(f.affixKey, f.min);
+    if (f.tiers?.length) tiers.set(lines.length, f.tiers);
+    lines.push(f.label);
   }
   for (const f of totals(modsForTotals)) values.set(f.id, f.min!);
   return { values, lines, tiers };
@@ -190,7 +200,7 @@ export function compare(
       !(f.tag === "pseudo" && !f.parts) &&
       (f.group === "stat" ||
         (f.group === "equipment_filters" && f.id !== "rune_sockets"))
-      ? [{ id: f.id, n }]
+      ? [{ filter: f, n }]
       : [];
   });
   const prices: number[] = [];
@@ -207,9 +217,13 @@ export function compare(
     )
       continue;
     const { values, lines, tiers } = stats(entry.item);
+    // Prefer the summed line. A Trade hash can still identify a modifier
+    // when the listing description doesn't match the local stat catalog.
+    const valueFor = (f: Filter) =>
+      (f.affixKey ? values.get(f.affixKey) : undefined) ?? values.get(f.id);
     if (
       combined.some((f) => {
-        const n = values.get(f.id);
+        const n = valueFor(f);
         return (
           n == null ||
           (f.min != null && n < f.min) ||
@@ -218,8 +232,8 @@ export function compare(
       })
     )
       continue;
-    const differences = targets.flatMap(({ id, n }) => {
-      const other = values.get(id);
+    const differences = targets.flatMap(({ filter, n }) => {
+      const other = valueFor(filter);
       return other == null ? [] : [(other - n) / Math.abs(n)];
     });
     const delta = differences.length

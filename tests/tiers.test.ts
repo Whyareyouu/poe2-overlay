@@ -65,6 +65,117 @@ test("advanced headers apply to all lines of an affix and stop at the next block
   expect(filters.some((f) => f.label.includes("{"))).toBe(false);
   expect(filters.find((f) => f.id.endsWith("affix_mods"))?.min).toBe(5);
 });
+test("crafted hybrid ES shares a single range and both tiers with the pure prefix", () => {
+  const sample = item(`{ Prefix Modifier "Pure" (Tier: 1) }
+108(101-110)% increased Energy Shield
+{ Crafted Prefix Modifier "Hybrid" (Tier: 4) }
++15 to maximum Energy Shield
+24(21-25)% increased Energy Shield (crafted)`);
+  const es = sample.filters.filter((f) =>
+    f.label.includes("increased Energy Shield"),
+  );
+  expect(es).toHaveLength(1);
+  expect(es[0]).toMatchObject({
+    label: "132% increased Energy Shield",
+    min: 132,
+    enabled: true,
+    tiers: ["P1", "P4"],
+    detail:
+      "P1 · 108(101-110)% increased Energy Shield\nP4 · 24(21-25)% increased Energy Shield (crafted)",
+    roll: undefined,
+  });
+  expect(sample.filters.find((f) => f.min === 15)?.tiers).toEqual(["P4"]);
+  expect(sample.filters.find((f) => f.id.endsWith("affix_mods"))?.min).toBe(2);
+  expect(sample.filters.find((f) => f.id.endsWith("crafted_mods"))?.min).toBe(
+    1,
+  );
+  expect(tradeQuery(es).query.stats).toMatchObject([
+    { type: "and", filters: [] },
+    {
+      type: "count",
+      value: { min: 1 },
+      filters: [
+        { id: "explicit.stat_4015621042", value: { min: 66 } },
+        { id: "crafted.stat_4015621042", value: { min: 66 } },
+      ],
+    },
+  ]);
+  const rows = sample.filters.map((f) => ({
+    ...f,
+    enabled: f === es[0],
+    max: 132,
+  }));
+  const roll = (n: number, tier: string) => ({
+    description: n + "% increased Energy Shield",
+    mods: [{ tier }],
+  });
+  const listings = [
+    { explicitMods: [roll(108, "P1")], craftedMods: [roll(24, "P4")] },
+    { explicitMods: [roll(108, "P1"), roll(24, "P4")] },
+    {
+      explicitMods: [
+        { ...roll(132, "P1"), mods: [{ tier: "P1" }, { tier: "P4" }] },
+      ],
+    },
+    { explicitMods: [roll(108, "P1")], craftedMods: [roll(23, "P4")] },
+    { explicitMods: [roll(133, "P1")] },
+  ].map((item) => ({
+    item,
+    listing: { price: { amount: 20, currency: "exalted" } },
+  }));
+  const { offers, estimate } = compare(
+    { id: "test", listings, at: 1 },
+    sample,
+    rows,
+  );
+  expect(estimate).toMatchObject({ count: 3, value: 20 });
+  expect(offers).toHaveLength(3);
+  for (const offer of offers) {
+    expect(offer.lines).toEqual(["132% increased Energy Shield"]);
+    expect(offer.tiers.get(0)).toEqual(["P1", "P4"]);
+    expect(offer.delta).toBe(0);
+  }
+});
+test("merges matching affixes across sources without mixing units, conditions or implicit mods", () => {
+  const { filters } = item(`{ Fractured Suffix Modifier "Fire" (Tier: 2) }
++18% to Fire Resistance
+{ Desecrated Suffix Modifier "Hybrid" (Tier: 3) }
++18% to Fire Resistance
++9% to Fire Resistance while on Low Life
+{ Prefix Modifier "Pure" (Tier: 2) }
+70% increased Physical Damage
+{ Crafted Prefix Modifier "Hybrid" (Tier: 3) }
+21% increased Physical Damage
+Adds 2 to 5 Physical Damage
+--------
++10% to Fire Resistance (implicit)`);
+  expect(
+    filters.find((f) => f.label === "+36% to Fire Resistance")?.tiers,
+  ).toEqual(["S2", "S3"]);
+  expect(filters.find((f) => f.id.endsWith("total_fire_resistance"))?.min).toBe(
+    46,
+  );
+  expect(
+    filters.find((f) => f.label === "91% increased Physical Damage")?.tiers,
+  ).toEqual(["P2", "P3"]);
+  expect(filters.some((f) => f.label === "Adds 2 to 5 Physical Damage")).toBe(
+    true,
+  );
+});
+test("normal copy merges repeated armour rolls without inventing tiers or losing the crafted count", () => {
+  const { filters } = item(
+    "15% increased Armour (crafted)\n65% increased Armour",
+  );
+  expect(
+    filters.find((f) => f.label === "80% increased Armour")?.tiers?.length,
+  ).toBeFalsy();
+  expect(
+    filters
+      .filter((f) => f.label.includes("increased Armour"))
+      .map((f) => f.min),
+  ).toEqual([80]);
+  expect(filters.find((f) => f.id.endsWith("crafted_mods"))?.min).toBe(1);
+});
 test("one Spirit sum searches across either ID and compares either listing without counting aliases twice", () => {
   const sample = item(`{ Prefix Modifier "Spirit" (Tier: 1) }
 +46(45-50) to [Spirit|Spirit]`);

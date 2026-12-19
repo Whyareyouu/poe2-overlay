@@ -279,6 +279,7 @@ Item Level: 81
       join(dir, "rare.png"),
       (await w.webContents.capturePage()).toPNG(),
     );
+    w.setContentSize(635, 1000);
     w.webContents.send("panel", {
       settings,
       mode: "item",
@@ -319,9 +320,14 @@ Item Level: 81
         `[...document.querySelectorAll("article button")].find(b => b.textContent.includes("${label}")).click()`,
       );
     await toggle("Exact Match");
-    assert.equal(
-      await run('document.querySelector("[data-side=P]").textContent'),
-      "P1",
+    assert.deepEqual(
+      await run(`[...document.querySelectorAll('[data-kind=stat]')]
+        .filter(row => row.textContent.includes("increased Energy Shield"))
+        .map(row => [
+          row.querySelector('input[aria-label="132% increased Energy Shield min"]')?.value,
+          ...[...row.querySelectorAll("[data-side]")].map(t => t.textContent)
+        ])`),
+      [["132", "P1", "P4"]],
     );
     assert.equal(
       await run('document.querySelector("[data-side=S]").textContent'),
@@ -334,9 +340,6 @@ Item Level: 81
     );
     await toggle("58% total Elemental Resistance");
     await toggle("6 total to Attributes");
-    await run(
-      `document.querySelector('[data-kind="total"]').parentElement.scrollTop = 10000`,
-    );
     await w.webContents.capturePage();
     await run(
       "new Promise(resolve => requestAnimationFrame(() => resolve(true)))",
@@ -382,6 +385,7 @@ Item Level: 81
         (f) => f.id === "pseudo.pseudo_total_elemental_resistance",
       ),
     );
+    w.setContentSize(635, 820);
     w.webContents.send("panel", {
       settings,
       mode: "scan",
