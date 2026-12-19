@@ -42,9 +42,9 @@
     "appId": "app.wraeclast.lens",
     "files": [
       "dist/**/*",
-      "out/**/*"
+      "out/**/*","data/**/*","licenses/**/*"
     ],
-    "extraResources": [
+    "asarUnpack":["node_modules/tesseract.js*/**/*","node_modules/@tesseract.js-data/**/*"],"extraResources": [
       {
         "from": "bin/lens.exe",
         "to": "lens.exe"

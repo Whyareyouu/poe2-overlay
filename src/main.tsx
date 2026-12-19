@@ -1,3 +1,4 @@
+import {Prices} from './Prices'
 import {Card} from './Card'
 import {createRoot} from 'react-dom/client'
 import {useEffect,useState} from 'react'
@@ -7,6 +8,7 @@ function App(){
  const [p,set]=useState<Panel>()
  useEffect(()=>{window.lens.listen(set);window.addEventListener('keydown',e=>{if(e.key==='Escape')window.lens.close()})},[])
  if(!p)return null
+ if(p.mode==='scan')return <Prices p={p}/>
  if(p.mode==='item')return <Card p={p} key={p.revision}/>
  if(p.mode==='settings')return <main className={styles.banner}>Wraeclast Lens · {p.settings.item} / {p.settings.scan}</main>
  return <main className={styles.banner}>{p.text}</main>

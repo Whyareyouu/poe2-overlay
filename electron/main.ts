@@ -1,4 +1,4 @@
-import {app,shell,BrowserWindow,Tray,nativeImage,Menu,screen,ipcMain,dialog} from 'electron'
+import {app,utilityProcess,shell,BrowserWindow,Tray,nativeImage,Menu,screen,ipcMain,dialog} from 'electron'
 import path from 'node:path'
 import {backend} from './backend'
 import {defaults,type Panel,type Bounds} from '../src/model'
@@ -60,6 +60,22 @@ function show(p:Panel,b?:Bounds){
 }
 function message(text:string,b?:Bounds){show({mode:'message',text,settings},b)}
 function warn(text:string){if(!quitting)dialog.showErrorBox('Wraeclast Lens',text)}
+let worker:Electron.UtilityProcess|undefined
+function runScan(image:string,b:Bounds){
+ const id=revision
+ if(worker)worker.kill()
+ const task=worker=utilityProcess.fork(path.join(__dirname,'scanner.cjs'))
+ message('Распознавание наград…',b)
+ const timeout=setTimeout(()=>{if(revision===id)message('Распознавание заняло слишком много времени',b);task.kill()},30000)
+ task.once('exit',()=>{clearTimeout(timeout);if(worker===task)worker=undefined})
+ task.once('message',result=>{
+ task.kill()
+ if(result.id!==revision)return
+ if(result.error||!result.hits?.length){message(result.error||'Награды не найдены. Уберите подсказку и повторите сканирование.',b);return}
+ show({mode:'scan',text:result.title,hits:result.hits,settings},b)
+ })
+ task.postMessage({id,dir:path.join(__dirname,'../data'),settings,image})
+}
 let apiKey=''
 function evaluate(text:string,b:Bounds){
  const token=revision
@@ -107,7 +123,7 @@ function launch(){
  if(kind==='warning'){warn(error);return}
  if(error||!data){message(error);return}
  if(kind==='item')evaluate(data.text,data.bounds)
- if(kind==='scan')message('Снимок получен',data.bounds)
+ if(kind==='scan')runScan(data.image,data.bounds)
  },warn)
  void refresh();setInterval(refresh,15*60*1000)
  void go.call('bind',settings).catch(e=>warn(e.message))
@@ -116,7 +132,7 @@ function launch(){
 if(!app.requestSingleInstanceLock())app.quit()
 else{
  app.on('second-instance',()=>{if(preferences)showSettings()})
- app.on('before-quit',()=>{quitting=true;go?.stop()})
+ app.on('before-quit',()=>{quitting=true;worker?.kill();go?.stop()})
  app.on('window-all-closed',()=>{})
  app.whenReady().then(launch)
 }
