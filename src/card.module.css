@@ -1,33 +1,194 @@
-.card{margin:8px;width:calc(100% - 16px);color:#e6d9bf;display:flex;flex-direction:column;max-height:calc(100vh / var(--scale,1) - 16px);gap:7px;filter:drop-shadow(0 5px 7px #0009)}
-.card header,.card article,.value,.card footer{background:linear-gradient(105deg,#191713,#111110 65%);border:1px solid #53432e;box-shadow:inset 0 0 14px #0007;border-radius:4px}
-.card header,.card footer,.mode,.inputs{display:flex;align-items:center}
-.card header{padding:3px 8px;color:#bba47a;font-size:13px}
-.card header span{flex:1;text-align:center;letter-spacing:.03em}
-.card i{color:#827359;padding:0 6px}
-.card button{background:transparent;border:0;display:flex;align-items:center;justify-content:center;gap:8px}
-.card article{min-height:0;display:flex;flex-direction:column;padding:8px 10px 0}
-.card h1{position:relative;text-align:center;font:small-caps 22px/1.12 Georgia,serif;letter-spacing:.045em;font-weight:600;margin:0 0 8px;padding:8px 30px;background:radial-gradient(ellipse,#48281a88,transparent 70%),linear-gradient(90deg,#85451a42,#1a1410,#85451a42);border-block:3px double #966338}
-.card h1::before,.card h1::after{content:"◇";position:absolute;top:50%;left:10px;transform:translateY(-50%) rotate(45deg);line-height:24px;width:24px;border:1px solid #b87239;outline:1px solid #663a1d;outline-offset:3px;color:#dc9356}
-.card h1::after{left:auto;right:10px}
-.rows{overflow:auto;min-height:0}
-.line{display:grid;grid-template-columns:1fr 132px;gap:9px;min-height:27px;align-items:center}
-.line[data-kind=stat]{color:#a7abff}
-.line[data-kind=stat]:not([data-kind=stat]+*){margin-top:7px;border-top:1px solid #544733;padding-top:7px}
-.line[data-on=false] .label{opacity:.57}
-.line[data-on=true] .label span{background:#ffffff12}
-.line .label{font:small-caps 16px/1.15 Georgia,serif;letter-spacing:.018em;position:relative;padding:3px 12px 3px 40px}
-.label small{font:12px 'Segoe UI';position:absolute;left:4px;color:#d9aa67}
-.inputs{gap:3px;color:#cfbf9f;justify-content:center}
-.inputs input,.inputs select{width:100%;min-width:0;height:24px;padding:1px 5px;font:13px 'Segoe UI';background:#151412}
-.inputs input::-webkit-inner-spin-button{appearance:none}
-.mode{justify-content:center;gap:18px;padding:7px;border-top:1px solid #453826;margin-top:8px}
-.mode button{color:#bc9b70}
-.mode button[aria-pressed=true]{color:#fff1d2}
-.value{text-align:center;padding:9px;font-size:13px}
-.value strong,.value small{display:block}
-.value strong{font:600 21px Georgia;color:#f9deb1;margin:4px}
-.value small{color:#c3b699;font-size:12px}
-.card footer{padding:4px;gap:4px}
-.card footer button{font-weight:600;padding:9px 14px;background:linear-gradient(#3a3127,#2a241d);border:1px solid #b18f63;outline:1px solid #5b4833;outline-offset:2px}
-.card footer button:first-child{flex:1}
-.card [role=alert]{background:#351f19;color:#ffbfa2;padding:6px}
+.card {
+  margin: 8px;
+  width: calc(100% - 16px);
+  color: #e6d9bf;
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh / var(--scale, 1) - 16px);
+  gap: 7px;
+  filter: drop-shadow(0 5px 7px #0009);
+}
+.card header,
+.card article,
+.value,
+.card footer {
+  background: linear-gradient(105deg, #191713, #111110 65%);
+  border: 1px solid #53432e;
+  box-shadow: inset 0 0 14px #0007;
+  border-radius: 4px;
+}
+.card header,
+.card footer,
+.mode,
+.inputs {
+  display: flex;
+  align-items: center;
+}
+.card header {
+  padding: 3px 8px;
+  color: #bba47a;
+  font-size: 13px;
+}
+.card header span {
+  flex: 1;
+  text-align: center;
+  letter-spacing: 0.03em;
+}
+.card i {
+  color: #827359;
+  padding: 0 6px;
+}
+.card button {
+  background: transparent;
+  border: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.card article {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 8px 10px 0;
+}
+.card h1 {
+  position: relative;
+  text-align: center;
+  font:
+    small-caps 22px/1.12 Georgia,
+    serif;
+  letter-spacing: 0.045em;
+  font-weight: 600;
+  margin: 0 0 8px;
+  padding: 8px 30px;
+  background:
+    radial-gradient(ellipse, #48281a88, transparent 70%),
+    linear-gradient(90deg, #85451a42, #1a1410, #85451a42);
+  border-block: 3px double #966338;
+}
+.card h1::before,
+.card h1::after {
+  content: "◇";
+  position: absolute;
+  top: 50%;
+  left: 10px;
+  transform: translateY(-50%) rotate(45deg);
+  line-height: 24px;
+  width: 24px;
+  border: 1px solid #b87239;
+  outline: 1px solid #663a1d;
+  outline-offset: 3px;
+  color: #dc9356;
+}
+.card h1::after {
+  left: auto;
+  right: 10px;
+}
+.rows {
+  overflow: auto;
+  min-height: 0;
+}
+.line {
+  display: grid;
+  grid-template-columns: 1fr 132px;
+  gap: 9px;
+  min-height: 27px;
+  align-items: center;
+}
+.line[data-kind="stat"] {
+  color: #a7abff;
+}
+.line[data-kind="stat"]:not([data-kind="stat"] + *) {
+  margin-top: 7px;
+  border-top: 1px solid #544733;
+  padding-top: 7px;
+}
+.line[data-on="false"] .label {
+  opacity: 0.57;
+}
+.line[data-on="true"] .label span {
+  background: #ffffff12;
+}
+.line .label {
+  font:
+    small-caps 16px/1.15 Georgia,
+    serif;
+  letter-spacing: 0.018em;
+  position: relative;
+  padding: 3px 12px 3px 40px;
+}
+.label small {
+  font: 12px "Segoe UI";
+  position: absolute;
+  left: 4px;
+  color: #d9aa67;
+}
+.inputs {
+  gap: 3px;
+  color: #cfbf9f;
+  justify-content: center;
+}
+.inputs input,
+.inputs select {
+  width: 100%;
+  min-width: 0;
+  height: 24px;
+  padding: 1px 5px;
+  font: 13px "Segoe UI";
+  background: #151412;
+}
+.inputs input::-webkit-inner-spin-button {
+  appearance: none;
+}
+.mode {
+  justify-content: center;
+  gap: 18px;
+  padding: 7px;
+  border-top: 1px solid #453826;
+  margin-top: 8px;
+}
+.mode button {
+  color: #bc9b70;
+}
+.mode button[aria-pressed="true"] {
+  color: #fff1d2;
+}
+.value {
+  text-align: center;
+  padding: 9px;
+  font-size: 13px;
+}
+.value strong,
+.value small {
+  display: block;
+}
+.value strong {
+  font: 600 21px Georgia;
+  color: #f9deb1;
+  margin: 4px;
+}
+.value small {
+  color: #c3b699;
+  font-size: 12px;
+}
+.card footer {
+  padding: 4px;
+  gap: 4px;
+}
+.card footer button {
+  font-weight: 600;
+  padding: 9px 14px;
+  background: linear-gradient(#3a3127, #2a241d);
+  border: 1px solid #b18f63;
+  outline: 1px solid #5b4833;
+  outline-offset: 2px;
+}
+.card footer button:first-child {
+  flex: 1;
+}
+.card [role="alert"] {
+  background: #351f19;
+  color: #ffbfa2;
+  padding: 6px;
+}

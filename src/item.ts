@@ -1,99 +1,278 @@
-import {PoE2ItemParser,type ItemDamageRange} from 'poe-item-parser'
-import stats from '../data/trade-stats.json'
-export type Filter={label:string,id:string,group:string,enabled:boolean,min?:number,max?:number,option?:string,roll?:number,tag?:string,alternatives?:string[]}
-export type Parsed={name:string,base:string,rarity:string,count:number,filters:Filter[],identified:boolean}
-const byText=new Map<string,string[]>()
-const key=(s:string)=>s.toLowerCase().replace(/\s+/g,' ').replace(/\+#/g,'#').trim()
-for(const stat of stats){
- const k=stat.id.split('.')[0]+'|'+key(stat.text)
- const ids=byText.get(k)??[]
- if(!ids.includes(stat.id))ids.push(stat.id)
- byText.set(k,ids)
+import { PoE2ItemParser, type ItemDamageRange } from "poe-item-parser";
+import bases from "../data/bases.json";
+import stats from "../data/trade-stats.json";
+export type Filter = {
+  label: string;
+  id: string;
+  group: string;
+  enabled: boolean;
+  min?: number;
+  max?: number;
+  option?: string;
+  roll?: number;
+  tag?: string;
+  alternatives?: string[];
+};
+export type Parsed = {
+  name: string;
+  base: string;
+  rarity: string;
+  count: number;
+  filters: Filter[];
+  identified: boolean;
+};
+const byText = new Map<string, string[]>();
+const key = (s: string) =>
+  s.toLowerCase().replace(/\s+/g, " ").replace(/\+#/g, "#").trim();
+for (const stat of stats) {
+  const k = stat.id.split(".")[0] + "|" + key(stat.text);
+  const ids = byText.get(k) ?? [];
+  if (!ids.includes(stat.id)) ids.push(stat.id);
+  byText.set(k, ids);
 }
-const num=/[+-]?\d+(?:\.\d+)?/g
-function modifier(line:string,tag:string):Filter{
- const range=line.match(/([+-]?\d+(?:\.\d+)?)\(([+-]?\d+(?:\.\d+)?)-([+-]?\d+(?:\.\d+)?)\)/)
- const stripped=line.replace(/\([+-]?\d+(?:\.\d+)?-[+-]?\d+(?:\.\d+)?\)/g,'')
- let label=stripped.replace(/ (?:\((implicit|rune|enchant|desecrated|fractured|crafted|augmented)\))+$/,'')
- const neg=/^(Lose |.*\breduced )/i.test(label)
- if(neg)label=label.replace(/^Lose /i,'Gain ').replace(/\breduced /i,'increased ')
- let ids=byText.get(tag+'|'+key(label))
- const nums=(label.match(num)??[]).map(Number)
- if(!ids)ids=byText.get(tag+'|'+key(label.replace(num,'#')))
- else nums.length=0
- const value=nums.length?nums.reduce((a,b)=>a+b,0)/nums.length*(neg?-1:1):undefined
- let roll:number|undefined
- if(range&&+range[3]>+range[2]&&+range[1]>=+range[2]&&+range[1]<=+range[3])roll=Math.round(100*(+range[1]-+range[2])/(+range[3]-+range[2]))
- return {label:line,id:ids?.[0]??'',alternatives:ids,group:'stat',tag,min:value,roll,enabled:!!ids&&ids.length===1}
+const num = /[+-]?\d+(?:\.\d+)?/g;
+function modifier(line: string, tag: string): Filter {
+  const range = line.match(
+    /([+-]?\d+(?:\.\d+)?)\(([+-]?\d+(?:\.\d+)?)-([+-]?\d+(?:\.\d+)?)\)/,
+  );
+  const stripped = line.replace(
+    /\([+-]?\d+(?:\.\d+)?-[+-]?\d+(?:\.\d+)?\)/g,
+    "",
+  );
+  let label = stripped.replace(
+    / (?:\((implicit|rune|enchant|desecrated|fractured|crafted|augmented)\))+$/,
+    "",
+  );
+  const neg = /^(Lose |.*\breduced )/i.test(label);
+  if (neg)
+    label = label
+      .replace(/^Lose /i, "Gain ")
+      .replace(/\breduced /i, "increased ");
+  let ids = byText.get(tag + "|" + key(label));
+  const nums = (label.match(num) ?? []).map(Number);
+  if (!ids) ids = byText.get(tag + "|" + key(label.replace(num, "#")));
+  else nums.length = 0;
+  const value = nums.length
+    ? (nums.reduce((a, b) => a + b, 0) / nums.length) * (neg ? -1 : 1)
+    : undefined;
+  let roll: number | undefined;
+  if (
+    range &&
+    +range[3] > +range[2] &&
+    +range[1] >= +range[2] &&
+    +range[1] <= +range[3]
+  )
+    roll = Math.round(
+      (100 * (+range[1] - +range[2])) / (+range[3] - +range[2]),
+    );
+  return {
+    label: line,
+    id: ids?.[0] ?? "",
+    alternatives: ids,
+    group: "stat",
+    tag,
+    min: value,
+    roll,
+    enabled: !!ids && ids.length === 1,
+  };
 }
-const mean=(ranges?:ItemDamageRange[])=>ranges?.reduce((s,r)=>s+(r.min+(Number.isFinite(r.max)?r.max!:r.min))/2,0)??0
-export function parse(text:string):Parsed{
- const input=text.replace(/\r/g,'').replace(/\[([^\]|]+)\|([^\]]+)\]/g,'$2').replace(/\[([^\]]+)\]/g,'$1').trim()
- const item=new PoE2ItemParser(input).getItem()
- const rarity=item.itemRarity??''
- const names=item.itemName.lines.map(s=>s.trim()).filter(Boolean)
- if(!rarity||!names.length||!input.includes('--------'))throw Error('Не удалось разобрать описание предмета')
- const name=names[0],base=names.at(-1)!
- const count=Number(input.match(/^Stack Size: ([\d,]+)/m)?.[1]?.replaceAll(',','')??1)
- const filters:Filter[]=[]
- function field(group:string,id:string,label:string,v?:number,enabled=false,upper=false){
- if(v!==undefined&&Number.isFinite(v))filters.push({group,id,label:label+' · '+v,enabled,...(upper?{max:v}:{min:v})})
- }
- function option(group:string,id:string,label:string,value:string,enabled=true){
- filters.push({group,id,label,enabled,option:value})
- }
- if(rarity==='Unique'&&names.length>1)option('identity','name',name,name)
- option('identity','type',base,base)
- if(['Normal','Magic','Rare','Unique'].includes(rarity))option('type_filters','rarity',rarity,rarity.toLowerCase())
- field('type_filters','ilvl','Item Level',item.itemLevel,rarity==='Normal')
- field('type_filters','quality','Quality',item.quality)
- field('req_filters','lvl','Requires Level',item.requirements?.level??Number(input.match(/Requires:?.*?Level (\d+)/)?.[1]),false,true)
- for(const [id,n] of [['str',item.requirements?.strength],['dex',item.requirements?.dexterity],['int',item.requirements?.intelligence]] as const)field('req_filters',id,id.toUpperCase(),n,false,true)
- field('map_filters','map_tier','Waystone Tier',Number(input.match(/(?:Waystone|Map) Tier: (\d+)/)?.[1]),true)
- const eq='equipment_filters'
- if(item.sockets)field(eq,'rune_sockets','Rune Sockets',item.sockets,true)
- const aps=item.attacksPerSecond??0
- const phys=mean(item.physicalDamage)*aps
- const ele=(item.elementalDamage?mean(item.elementalDamage):mean(item.fireDamage)+mean(item.coldDamage)+mean(item.lightningDamage))*aps
- const chaos=input.match(/^Chaos Damage: (\d+)-(\d+)/m)
- const total=phys+ele+(chaos?(+chaos[1]+ +chaos[2])*aps/2:0)
- if(total)field(eq,'dps','Total DPS',Math.floor(total),true)
- if(phys)field(eq,'pdps','Physical DPS',Math.floor(phys))
- if(ele)field(eq,'edps','Elemental DPS',Math.floor(ele))
- field(eq,'aps','Attacks per Second',item.attacksPerSecond)
- field(eq,'crit','Critical Hit Chance',Number(input.match(/Critical Hit Chance: ([\d.]+)/)?.[1]))
- for(const [id,label,v] of [['ar','Armour',item.stats.armour],['es','Energy Shield',item.stats.energyShield],['ev','Evasion',item.stats.evasionRating],['spirit','Spirit',item.stats.spirit],['block','Block',item.blockChance]] as const)field(eq,id,label,v,true)
- if(item.identified){
- const known=new Set(item.affixes)
- for(const line of input.split('\n')){
- if(!line||/^(-{3}|Note:|Item |Rarity:|Stack Size:|Corrupted$|Mirrored$|Quality:|Requirements:|Sockets:|Waystone Tier:)/.test(line))continue
- const tag=line.match(/ \((implicit|rune|enchant|desecrated|crafted|fractured)\)$/)?.[1]??(line.startsWith('Grants Skill:')?'skill':'explicit')
- const f=modifier(line,tag)
- if(f.id||tag!=='explicit'||(known.has(line)&&/\d/.test(line)&&!line.includes(':')&&rarity!=='Currency'))filters.push(f)
- }
- }
- if(['Rare','Magic','Unique','Normal'].includes(rarity))option('misc_filters','corrupted',item.corrupted?'Corrupted':'Not Corrupted',String(!!item.corrupted))
- if(!item.identified)option('misc_filters','identified','Unidentified','false')
- return {name,base,rarity,count,filters,identified:!!item.identified}
+const mean = (ranges?: ItemDamageRange[]) =>
+  ranges?.reduce(
+    (s, r) => s + (r.min + (Number.isFinite(r.max) ? r.max! : r.min)) / 2,
+    0,
+  ) ?? 0;
+export function parse(text: string): Parsed {
+  const input = text
+    .replace(/\r/g, "")
+    .replace(/\[([^\]|]+)\|([^\]]+)\]/g, "$2")
+    .replace(/\[([^\]]+)\]/g, "$1")
+    .trim();
+  const item = new PoE2ItemParser(input).getItem();
+  const rarity = item.itemRarity ?? "";
+  const names = item.itemName.lines.map((s) => s.trim()).filter(Boolean);
+  if (!rarity || !names.length || !input.includes("--------"))
+    throw Error("Не удалось разобрать описание предмета");
+  const name = names[0],
+    rawBase = names.at(-1)!;
+  const base =
+    rarity === "Magic"
+      ? (bases.find((b) => (" " + rawBase + " ").includes(" " + b + " ")) ??
+        rawBase)
+      : rawBase;
+  const count = Number(
+    input.match(/^Stack Size: ([\d,]+)/m)?.[1]?.replaceAll(",", "") ?? 1,
+  );
+  const filters: Filter[] = [];
+  function field(
+    group: string,
+    id: string,
+    label: string,
+    v?: number,
+    enabled = false,
+    upper = false,
+  ) {
+    if (v !== undefined && Number.isFinite(v))
+      filters.push({
+        group,
+        id,
+        label: label + " · " + v,
+        enabled,
+        ...(upper ? { max: v } : { min: v }),
+      });
+  }
+  function option(
+    group: string,
+    id: string,
+    label: string,
+    value: string,
+    enabled = true,
+  ) {
+    filters.push({ group, id, label, enabled, option: value });
+  }
+  if (rarity === "Unique" && names.length > 1)
+    option("identity", "name", name, name);
+  option("identity", "type", base, base);
+  if (["Normal", "Magic", "Rare", "Unique"].includes(rarity))
+    option("type_filters", "rarity", rarity, rarity.toLowerCase());
+  field(
+    "type_filters",
+    "ilvl",
+    "Item Level",
+    item.itemLevel,
+    rarity === "Normal",
+  );
+  field("type_filters", "quality", "Quality", item.quality);
+  field(
+    "req_filters",
+    "lvl",
+    "Requires Level",
+    item.requirements?.level ??
+      Number(input.match(/Requires:?.*?Level (\d+)/)?.[1]),
+    false,
+    true,
+  );
+  for (const [id, n] of [
+    ["str", item.requirements?.strength],
+    ["dex", item.requirements?.dexterity],
+    ["int", item.requirements?.intelligence],
+  ] as const)
+    field("req_filters", id, id.toUpperCase(), n, false, true);
+  field(
+    "map_filters",
+    "map_tier",
+    "Waystone Tier",
+    Number(input.match(/(?:Waystone|Map) Tier: (\d+)/)?.[1]),
+    true,
+  );
+  const eq = "equipment_filters";
+  if (item.sockets)
+    field(eq, "rune_sockets", "Rune Sockets", item.sockets, true);
+  const aps = item.attacksPerSecond ?? 0;
+  const phys = mean(item.physicalDamage) * aps;
+  const ele =
+    (item.elementalDamage
+      ? mean(item.elementalDamage)
+      : mean(item.fireDamage) +
+        mean(item.coldDamage) +
+        mean(item.lightningDamage)) * aps;
+  const chaos = input.match(/^Chaos Damage: (\d+)-(\d+)/m);
+  const total = phys + ele + (chaos ? ((+chaos[1] + +chaos[2]) * aps) / 2 : 0);
+  if (total) field(eq, "dps", "Total DPS", Math.floor(total), true);
+  if (phys) field(eq, "pdps", "Physical DPS", Math.floor(phys));
+  if (ele) field(eq, "edps", "Elemental DPS", Math.floor(ele));
+  field(eq, "aps", "Attacks per Second", item.attacksPerSecond);
+  field(
+    eq,
+    "crit",
+    "Critical Hit Chance",
+    Number(input.match(/Critical Hit Chance: ([\d.]+)/)?.[1]),
+  );
+  for (const [id, label, v] of [
+    ["ar", "Armour", item.stats.armour],
+    ["es", "Energy Shield", item.stats.energyShield],
+    ["ev", "Evasion", item.stats.evasionRating],
+    ["spirit", "Spirit", item.stats.spirit],
+    ["block", "Block", item.blockChance],
+  ] as const)
+    field(eq, id, label, v, true);
+  if (item.identified) {
+    const known = new Set(item.affixes);
+    for (const line of input.split("\n")) {
+      if (
+        !line ||
+        /^(-{3}|Note:|Item |Rarity:|Stack Size:|Corrupted$|Mirrored$|Quality:|Requirements:|Sockets:|Waystone Tier:)/.test(
+          line,
+        )
+      )
+        continue;
+      const tag =
+        line.match(
+          / \((implicit|rune|enchant|desecrated|crafted|fractured)\)$/,
+        )?.[1] ?? (line.startsWith("Grants Skill:") ? "skill" : "explicit");
+      if (names.includes(line)) continue;
+      const f = modifier(line, tag);
+      if (
+        f.id ||
+        tag !== "explicit" ||
+        (known.has(line) &&
+          /\d/.test(line) &&
+          !line.includes(":") &&
+          rarity !== "Currency")
+      )
+        filters.push(f);
+    }
+  }
+  if (["Rare", "Magic", "Unique", "Normal"].includes(rarity))
+    option(
+      "misc_filters",
+      "corrupted",
+      item.corrupted ? "Corrupted" : "Not Corrupted",
+      String(!!item.corrupted),
+    );
+  if (!item.identified)
+    option("misc_filters", "identified", "Unidentified", "false");
+  return { name, base, rarity, count, filters, identified: !!item.identified };
 }
-export function loosen(filters:Filter[],broad:boolean){
- return filters.map(f=>{
- if(!broad||f.option||f.id==='rune_sockets'||f.id==='map_tier')return {...f}
- const shift=(n:number,s:number)=>Number((n+s*Math.abs(n)*.1).toFixed(2))
- return {...f,min:f.min===undefined?undefined:shift(f.min,-1),max:f.max===undefined?undefined:shift(f.max,1)}
- })
+export function loosen(filters: Filter[], broad: boolean) {
+  return filters.map((f) => {
+    if (!broad || f.option || f.id === "rune_sockets" || f.id === "map_tier")
+      return { ...f };
+    const shift = (n: number, s: number) =>
+      Number((n + s * Math.abs(n) * 0.1).toFixed(2));
+    return {
+      ...f,
+      min: f.min === undefined ? undefined : shift(f.min, -1),
+      max: f.max === undefined ? undefined : shift(f.max, 1),
+    };
+  });
 }
-export function tradeURL(filters:Filter[],league:string){
- const grouped:Record<string,{filters:Record<string,unknown>}>={}
- const mods:object[]=[]
- const query:Record<string,unknown>={status:{option:'available'},filters:grouped,stats:[{type:'and',filters:mods}]}
- for(const f of filters){
- if(!f.enabled||!f.id)continue
- if(f.group==='identity'){query[f.id]=f.option;continue}
- if(f.min!==undefined&&f.max!==undefined&&f.min>f.max)throw Error('Минимум больше максимума')
- const value=f.option!==undefined?{option:f.option}:{min:f.min,max:f.max}
- if(f.group==='stat')mods.push({id:f.id,value,disabled:false})
- else (grouped[f.group]??={filters:{}}).filters[f.id]=value
- }
- return 'https://www.pathofexile.com/trade2/search/poe2/'+encodeURIComponent(league)+'?q='+encodeURIComponent(JSON.stringify({query,sort:{price:'asc'}}))
+export function tradeURL(filters: Filter[], league: string) {
+  const grouped: Record<string, { filters: Record<string, unknown> }> = {};
+  const mods: object[] = [];
+  const query: Record<string, unknown> = {
+    status: { option: "available" },
+    filters: grouped,
+    stats: [{ type: "and", filters: mods }],
+  };
+  for (const f of filters) {
+    if (!f.enabled || !f.id) continue;
+    if (f.group === "identity") {
+      query[f.id] = f.option;
+      continue;
+    }
+    if (f.min !== undefined && f.max !== undefined && f.min > f.max)
+      throw Error("Минимум больше максимума");
+    const value =
+      f.option !== undefined
+        ? { option: f.option }
+        : { min: f.min, max: f.max };
+    if (f.group === "stat") mods.push({ id: f.id, value, disabled: false });
+    else (grouped[f.group] ??= { filters: {} }).filters[f.id] = value;
+  }
+  return (
+    "https://www.pathofexile.com/trade2/search/poe2/" +
+    encodeURIComponent(league) +
+    "?q=" +
+    encodeURIComponent(JSON.stringify({ query, sort: { price: "asc" } }))
+  );
 }

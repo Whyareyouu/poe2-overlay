@@ -1,4 +1,32 @@
-.status,.price{position:absolute;background:#110e09ef;color:#fff4db;box-shadow:0 2px 6px #000b;border:1px solid #7f6740;border-radius:4px;white-space:nowrap;pointer-events:none}
-.status{bottom:2vh;left:50%;transform:translateX(-50%);padding:6px 12px;color:#d4be99}
-.price{padding:1px 3px;font-weight:650;line-height:1.15;letter-spacing:-.03em;transform:translate(-50%,-50%);font-variant-numeric:tabular-nums}
-.price[data-best=true]{color:#a7ffd3;border-color:#76d5a5;background:#0e261c;box-shadow:0 0 8px #48da8d88}
+.status,
+.price {
+  position: absolute;
+  background: #110e09ef;
+  color: #fff4db;
+  box-shadow: 0 2px 6px #000b;
+  border: 1px solid #7f6740;
+  border-radius: 4px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.status {
+  bottom: 2vh;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 12px;
+  color: #d4be99;
+}
+.price {
+  padding: 1px 3px;
+  font-weight: 650;
+  line-height: 1.15;
+  letter-spacing: -0.03em;
+  transform: translate(-50%, -50%);
+  font-variant-numeric: tabular-nums;
+}
+.price[data-best="true"] {
+  color: #a7ffd3;
+  border-color: #76d5a5;
+  background: #0e261c;
+  box-shadow: 0 0 8px #48da8d88;
+}

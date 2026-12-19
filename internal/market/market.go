@@ -234,11 +234,27 @@ type Estimate struct {
 	AsOf       string
 }
 
+var predictions struct {
+	sync.Mutex
+	retry  time.Time
+	recent []time.Time
+}
+
 func Predict(ctx context.Context, key, text, league string) (Estimate, error) {
 	var result Estimate
 	if key == "" || league == "" || !strings.Contains(text, "Rarity: Rare") || !strings.HasPrefix(text, "Item Class:") {
 		return result, errors.New("нет данных для прогноза")
 	}
+	predictions.Lock()
+	defer predictions.Unlock()
+	now := time.Now()
+	for len(predictions.recent) > 0 && now.Sub(predictions.recent[0]) >= time.Minute {
+		predictions.recent = predictions.recent[1:]
+	}
+	if len(predictions.recent) >= 30 || now.Before(predictions.retry) || ctx.Err() != nil {
+		return result, errors.New("Лимит StashSage. Повторите позже")
+	}
+	predictions.recent = append(predictions.recent, now)
 	body, _ := json.Marshal(map[string]string{"item_text": text, "league": league, "source": "wraeclast-lens"})
 	req, err := http.NewRequestWithContext(ctx, "POST", "https://stashsage-serve.fly.dev/predict", bytes.NewReader(body))
 	if err != nil {
@@ -252,6 +268,10 @@ func Predict(ctx context.Context, key, text, league string) (Estimate, error) {
 		return result, errors.New("StashSage недоступен")
 	}
 	defer res.Body.Close()
+	if res.StatusCode == 429 {
+		seconds, _ := strconv.Atoi(res.Header.Get("Retry-After"))
+		predictions.retry = time.Now().Add(time.Duration(max(seconds, 60)) * time.Second)
+	}
 	if res.StatusCode != 200 {
 		return result, fmt.Errorf("StashSage: %s", res.Status)
 	}

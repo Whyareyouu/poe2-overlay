@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -62,9 +63,10 @@ func parse(s string) (chord, error) {
 }
 
 type hotkeys struct {
-	keys  [2]chord
-	bound bool
-	last  win.HWND
+	keys       [2]chord
+	bound      bool
+	last       win.HWND
+	generation atomic.Uint64
 }
 
 func (h *hotkeys) release() {
@@ -109,6 +111,7 @@ func (h *hotkeys) configure(a, b string) error {
 	} else {
 		h.release()
 	}
+	h.generation.Add(1)
 	h.last = 0
 	return err
 }
@@ -128,7 +131,7 @@ func game(w win.HWND) bool {
 		return false
 	}
 	switch strings.ToLower(filepath.Base(windows.UTF16ToString(buf[:n]))) {
-	case "pathofexile.exe", "pathofexile_x64.exe", "pathofexilesteam.exe", "pathofexile_x64steam.exe", "pathofexileegs.exe", "pathofexile2.exe", "pathofexile2steam.exe":
+	case "pathofexile.exe", "pathofexile_x64.exe", "pathofexilesteam.exe", "pathofexile_x64steam.exe", "pathofexileegs.exe", "pathofexile_x64egs.exe", "pathofexile2.exe", "pathofexile2steam.exe":
 		var title [128]uint16
 		user.NewProc("GetWindowTextW").Call(uintptr(w), uintptr(unsafe.Pointer(&title[0])), 128)
 		return strings.Contains(strings.ToLower(windows.UTF16ToString(title[:])), "path of exile 2")
@@ -150,6 +153,7 @@ func geometry(w win.HWND) (bounds, bool) {
 func (h *hotkeys) tick() {
 	w := win.GetForegroundWindow()
 	if w != h.last {
+		h.generation.Add(1)
 		h.release()
 		h.last = w
 		active := game(w)
@@ -161,6 +165,7 @@ func (h *hotkeys) tick() {
 		}
 	}
 	if h.bound && down(27) {
+		h.generation.Add(1)
 		emit("hide", 0, nil, nil)
 	}
 	var msg win.MSG
@@ -172,6 +177,7 @@ func (h *hotkeys) tick() {
 		if !ok {
 			continue
 		}
+		ticket := h.generation.Add(1)
 		switch msg.WParam {
 		case 1:
 			text, err := copyItem(w)
@@ -186,7 +192,10 @@ func (h *hotkeys) tick() {
 				var buf bytes.Buffer
 				enc := png.Encoder{CompressionLevel: png.BestSpeed}
 				e := enc.Encode(&buf, img)
-				emit("scan", 0, map[string]any{"bounds": b, "image": base64.StdEncoding.EncodeToString(buf.Bytes())}, e)
+				encoded := base64.StdEncoding.EncodeToString(buf.Bytes())
+				if ticket == h.generation.Load() && w == win.GetForegroundWindow() {
+					emit("scan", 0, map[string]any{"bounds": b, "image": encoded}, e)
+				}
 			}()
 		}
 	}
