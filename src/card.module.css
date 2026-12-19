@@ -27,9 +27,14 @@
   align-items: center;
 }
 .card header {
+  app-region: drag;
+  user-select: none;
   padding: 3px 8px;
   color: #bba47a;
   font-size: 13px;
+}
+.card header button {
+  app-region: no-drag;
 }
 .card header span {
   flex: 1;

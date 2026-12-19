@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { ExternalLink, Scale, Settings, Search } from "lucide-react";
+import { ExternalLink, GripVertical, Settings, Search } from "lucide-react";
 import {
   parse,
   loosen,
@@ -247,7 +247,7 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
       }
     >
       <header>
-        <Scale size={18} />
+        <GripVertical size={18} aria-label="Перетащите окно за заголовок" />
         <span>
           Wraeclast Lens <i> / </i> {league || "PoE 2"}
           {expanded && " · Поиск расширен"}

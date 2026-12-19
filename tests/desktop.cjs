@@ -40,6 +40,7 @@ app
       height: 740,
       useContentSize: true,
       show: false,
+      frame: false,
       webPreferences: {
         backgroundThrottling: false,
         preload: join(root, "out/preload.cjs"),
@@ -159,6 +160,12 @@ app
       const image = await w.webContents.capturePage();
       writeFileSync(join(dir, mode + ".png"), image.toPNG());
       if (mode === "item") {
+        await checkDismiss("header");
+        const settingsClick = once(ipcMain, "settings");
+        await w.webContents.executeJavaScript(
+          "document.querySelector('header button').click()",
+        );
+        await settingsClick;
         assert.equal(queries, 1);
         assert.ok(
           text.includes("Example#0000") && text.includes("В расчёте 10"),
@@ -215,6 +222,12 @@ app
         "document.querySelector('footer').getBoundingClientRect().bottom<=innerHeight+1 && document.body.scrollWidth<=innerWidth+1",
       );
       assert.ok(fits, "card overflow at scale " + scale);
+      const regions = await w.webContents.executeJavaScript(
+        `["header", "header button", "article input", "footer button"].map(
+          selector => getComputedStyle(document.querySelector(selector)).getPropertyValue("app-region")
+        )`,
+      );
+      assert.deepEqual(regions, ["drag", "no-drag", "none", "none"]);
       await checkDismiss("footer button");
     }
     w.setContentSize(635, 820);

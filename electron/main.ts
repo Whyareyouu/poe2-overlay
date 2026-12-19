@@ -99,6 +99,8 @@ function windowFor(hud: boolean) {
   return w;
 }
 let current: Panel | undefined;
+let dragging = false;
+let itemPosition: Electron.Rectangle | undefined;
 function cancelPending() {
   revision++;
   trade.cancel();
@@ -119,6 +121,7 @@ function showSettings() {
   preferences.show();
 }
 function show(p: Panel, b?: Bounds) {
+  dragging = false;
   const game = b
     ? screen.screenToDipRect(null, {
         x: b.X,
@@ -134,16 +137,18 @@ function show(p: Panel, b?: Bounds) {
     Math.round((p.mode === "message" ? 150 : 820) * settings.scale),
   );
   const right = b && b.MouseX < b.X + b.Width / 2;
-  overlay.setBounds(
-    full
-      ? game
-      : {
-          x: game.x + (right ? game.width - width : 0),
-          y: game.y + Math.floor((game.height - height) / 2),
-          width,
-          height,
-        },
-  );
+  let x = game.x + (right ? game.width - width : 0);
+  let y = game.y + Math.floor((game.height - height) / 2);
+  if (p.mode === "item" && itemPosition) {
+    // Keep the title bar reachable after a monitor or scale change.
+    const area = screen.getDisplayMatching(itemPosition).workArea;
+    x = Math.max(area.x, Math.min(itemPosition.x, area.x + area.width - width));
+    y = Math.max(
+      area.y,
+      Math.min(itemPosition.y, area.y + area.height - height),
+    );
+  }
+  overlay.setBounds(full ? game : { x, y, width, height });
   overlay.setIgnoreMouseEvents(full || p.mode === "message");
   overlay.setOpacity(settings.opacity);
   if (!current) void go.call("watch", { visible: true }).catch(console.error);
@@ -342,6 +347,16 @@ function launch() {
   ipcMain.on("settings", showSettings);
   preferences = windowFor(false);
   overlay = windowFor(true);
+  // Only a manual move emits will-move. Ignore the initial mouse press
+  // if Windows has already started dragging when the Go event arrives.
+  overlay.on("will-move", () => {
+    dragging = current?.mode === "item";
+  });
+  overlay.on("moved", () => {
+    if (dragging && current?.mode === "item")
+      itemPosition = overlay.getBounds();
+    dragging = false;
+  });
   const icon = nativeImage.createFromPath(
     path.join(__dirname, "../dist/lens.png"),
   );
@@ -360,7 +375,7 @@ function launch() {
     ({ kind, data, error }) => {
       if (kind === "hide") return hide();
       if (kind === "click") {
-        if (!current || !data) return;
+        if (!current || !data || dragging) return;
         const point = screen.screenToDipPoint({
           x: data.bounds.MouseX,
           y: data.bounds.MouseY,
