@@ -201,56 +201,99 @@ func (h *hotkeys) tick() {
 	}
 }
 
-// Only sequence numbers are polled. Read Unicode text once, after PoE has copied it.
+func itemText(raw string) (string, error) {
+	text := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(raw), "\ufeff"))
+	if !(strings.HasPrefix(text, "Item Class:") || strings.HasPrefix(text, "Rarity:")) || !strings.Contains(text, "Rarity:") || !strings.Contains(text, "--------") {
+		return "", errors.New("Не получено описание вещи. Проверьте Ctrl+C на предмете и английский язык игры.")
+	}
+	return text, nil
+}
+
+func allowedOwner(ownerPID, gamePID uint32, hasOwner bool) bool {
+	return gamePID != 0 && (!hasOwner || ownerPID == gamePID)
+}
+
+// Physical Ctrl+C. Keep the keys down across a frame and always release them.
+func sendCopy() bool {
+	var keys [2]win.KEYBD_INPUT
+	for i, scan := range []uint16{0x1d, 0x2e} {
+		keys[i].Type = 1
+		keys[i].Ki.WScan = scan
+		keys[i].Ki.DwFlags = 8 // KEYEVENTF_SCANCODE
+	}
+	size := int32(unsafe.Sizeof(keys[0]))
+	sent := win.SendInput(2, unsafe.Pointer(&keys[0]), size)
+	if sent == 0 {
+		return false
+	}
+	if sent == 2 {
+		time.Sleep(40 * time.Millisecond)
+		keys[0], keys[1] = keys[1], keys[0]
+	}
+	for i := range keys {
+		keys[i].Ki.DwFlags |= 2
+	}
+	return win.SendInput(sent, unsafe.Pointer(&keys[0]), size) == sent && sent == 2
+}
+
+// Poll only metadata. Read the new clipboard text once while the game has focus.
 func copyItem(w win.HWND) (string, error) {
-	missing := errors.New("наведите курсор на предмет и отпустите клавиши")
-	for i := 0; down(18) || down(16) || down(17); i++ {
-		if i > 70 {
-			return "", missing
+	focus := errors.New("Игра потеряла фокус. Повторите проверку в окне PoE 2.")
+	deadline := time.Now().Add(3 * time.Second)
+	for down(18) || down(16) || down(17) {
+		if win.GetForegroundWindow() != w {
+			return "", focus
+		}
+		if time.Now().After(deadline) {
+			return "", errors.New("Alt, Ctrl или Shift остаётся нажатой. Отпустите клавиши после сочетания.")
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+	time.Sleep(25 * time.Millisecond)
 	if win.GetForegroundWindow() != w {
-		return "", missing
+		return "", focus
 	}
 	prior, _, _ := sequence.Call()
-	var keys [4]win.KEYBD_INPUT
-	for i, k := range []uint16{17, 67, 67, 17} {
-		keys[i].Type = 1
-		keys[i].Ki.WVk = k
-		if i > 1 {
-			keys[i].Ki.DwFlags = 2
-		}
+	if !sendCopy() {
+		return "", errors.New("Windows не передала Ctrl+C. Проверьте, что игра и оверлей запущены с одинаковыми правами.")
 	}
-	if win.SendInput(4, unsafe.Pointer(&keys[0]), int32(unsafe.Sizeof(keys[0]))) != 4 {
-		return "", errors.New("игра не приняла Ctrl+C")
-	}
-	for i := 0; i < 60; i++ {
+	deadline = time.Now().Add(1500 * time.Millisecond)
+	changed := false
+	for time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
+		if win.GetForegroundWindow() != w {
+			return "", focus
+		}
 		next, _, _ := sequence.Call()
-		if next == prior || !win.OpenClipboard(0) {
+		if next == prior {
+			continue
+		}
+		changed = true
+		if !win.OpenClipboard(0) {
 			continue
 		}
 		defer win.CloseClipboard()
 		own, _, _ := owner.Call()
-		if pid(win.HWND(own)) != pid(w) || win.GetForegroundWindow() != w {
-			return "", missing
+		if !allowedOwner(pid(win.HWND(own)), pid(w), own != 0) {
+			return "", errors.New("Буфер обмена изменило другое приложение. Проверьте менеджер буфера обмена.")
+		}
+		if win.GetForegroundWindow() != w {
+			return "", focus
 		}
 		mem := win.HGLOBAL(win.GetClipboardData(13))
 		size, _, _ := globalSize.Call(uintptr(mem))
 		if size < 2 || size > 131072 {
-			return "", missing
+			return "", errors.New("В буфере нет текстового описания предмета.")
 		}
 		ptr := win.GlobalLock(mem)
 		if ptr == nil {
-			return "", missing
+			return "", errors.New("Windows не разрешила прочитать текст из буфера.")
 		}
 		defer win.GlobalUnlock(mem)
-		text := windows.UTF16ToString(unsafe.Slice((*uint16)(ptr), int(size/2)))
-		if !strings.HasPrefix(text, "Item Class:") && !strings.HasPrefix(text, "Rarity:") {
-			return "", missing
-		}
-		return text, nil
+		return itemText(windows.UTF16ToString(unsafe.Slice((*uint16)(ptr), int(size/2))))
 	}
-	return "", missing
+	if changed {
+		return "", errors.New("Буфер обмена занят другой программой.")
+	}
+	return "", errors.New("PoE 2 не обновила буфер. Проверьте, копируется ли этот предмет вручную через Ctrl+C.")
 }
