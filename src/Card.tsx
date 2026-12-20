@@ -428,6 +428,8 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
         <GripVertical size={18} aria-label="Перетащите окно за заголовок" />
         <span>
           Wraeclast Lens <i> / </i> {league || "PoE 2"}
+          {preset === "custom" &&
+            (dropped >= 0 ? " · Поиск расширен" : " · Свой выбор")}
         </span>
         <button aria-label="Настройки" onClick={window.lens.settings}>
           <Settings size={17} />
@@ -486,48 +488,70 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
       {error && <div role="alert">{error}</div>}
       <footer>
         {auto && (
-          <select
+          <div
+            className={s.presets}
+            role="radiogroup"
             aria-label="Набор фильтров"
-            title="Ключевые свойства учитывают класс, тир и роллы. Для редких предметов с несколькими характеристиками сравниваются разные базы одного класса. Полный набор возвращает точную базу."
-            value={preset}
-            onChange={(e) => {
-              const next = e.target.value;
-              setPreset(next);
-              changeRows(
-                next === "key"
-                  ? similar(item.filters, broad)
-                  : loosen(item.filters, broad),
-              );
-            }}
           >
-            <option value="key">Ключевые свойства</option>
-            <option value="item">Полный набор</option>
-            {preset === "custom" && (
-              <option disabled value="custom">
-                {dropped >= 0 ? "Поиск расширен" : "Свой выбор"}
-              </option>
-            )}
-          </select>
+            {["key", "item"].map((next) => (
+              <label
+                key={next}
+                title={
+                  next === "key"
+                    ? "Ключевые свойства"
+                    : "Полный набор с точной базой"
+                }
+              >
+                <input
+                  type="radio"
+                  name="preset"
+                  value={next}
+                  checked={preset === next}
+                  onChange={() => {
+                    setPreset(next);
+                    changeRows(
+                      next === "key"
+                        ? similar(item.filters, broad)
+                        : loosen(item.filters, broad),
+                    );
+                  }}
+                />
+                <span>{next === "key" ? "Ключевые" : "Все"}</span>
+              </label>
+            ))}
+          </div>
         )}
         {item.filters.some((f) => f.min != null || f.max != null) && (
-          <label title="Пересчитать границы от значений предмета. Минимумы ниже, максимумы выше на 10%.">
-            <input
-              type="checkbox"
-              checked={broad}
-              onChange={(e) => {
-                const checked = e.target.checked;
-                setBroad(checked);
-                changeRows(
-                  loosen(item.filters, checked).map((f, i) => ({
-                    ...f,
-                    id: rows[i].id,
-                    enabled: rows[i].enabled,
-                  })),
-                );
-              }}
-            />
-            Допуск 10%
-          </label>
+          <div className={s.modes} role="radiogroup" aria-label="Допуск поиска">
+            {[false, true].map((next) => (
+              <label
+                key={String(next)}
+                title={
+                  next
+                    ? "Расширить границы на 10%"
+                    : "Исходные значения предмета"
+                }
+              >
+                <input
+                  type="radio"
+                  name="tolerance"
+                  value={next ? "broad" : "exact"}
+                  checked={broad === next}
+                  onChange={() => {
+                    setBroad(next);
+                    changeRows(
+                      loosen(item.filters, next).map((f, i) => ({
+                        ...f,
+                        id: rows[i].id,
+                        enabled: rows[i].enabled,
+                      })),
+                    );
+                  }}
+                />
+                {next ? "Broad (−10%)" : "Quick Price"}
+              </label>
+            ))}
+          </div>
         )}
         <button
           disabled={loading || !league || !rows.some((x) => x.enabled)}

@@ -492,7 +492,7 @@ Item Level: 81
     assert.equal(robes, 2, robeText);
     assert.ok(
       (await w.webContents.executeJavaScript(
-        'document.querySelector("footer select").selectedOptions[0].textContent === "Поиск расширен"',
+        'document.querySelector("header").textContent.includes("Поиск расширен")',
       )) &&
         robeText.includes("Снят при расширении") &&
         robeText.includes("≈ 25.9") &&
@@ -578,7 +578,7 @@ Item Level: 81
     await new Promise((resolve) => setTimeout(resolve, 250));
     await capture("short");
     assert.equal(
-      await run('document.querySelector("footer input").checked'),
+      await run('document.querySelector("footer input[value=broad]").checked'),
       false,
     );
     assert.equal(
@@ -597,15 +597,9 @@ Item Level: 81
     assert.equal(await optionActive("База"), "true");
     assert.equal(await optionActive("Класс"), "false");
     w.setContentSize(635, 1000);
-    const tolerance = () =>
-      run('document.querySelector("footer input").click()');
-    const selectPreset = (name) =>
-      run(`(() => {
-      const control = document.querySelector("footer select");
-      control.value = "${name}";
-      control.dispatchEvent(new Event("change", { bubbles: true }));
-    })()`);
-    await selectPreset("item");
+    const choose = (value) =>
+      run(`document.querySelector("footer input[value=${value}]").click()`);
+    await choose("item");
     assert.deepEqual(
       await run(`[...document.querySelectorAll('[data-kind=stat]')]
         .filter(row => row.textContent.includes("increased Energy Shield"))
@@ -626,14 +620,14 @@ Item Level: 81
     );
     await toggle("58% total Elemental Resistance");
     await toggle("6 total to Attributes");
-    await tolerance();
+    await choose("broad");
     assert.deepEqual(
       await run(
         `[...document.querySelectorAll('[data-kind=total][data-on=true] input:first-child')].map(e => e.valueAsNumber)`,
       ),
       [41.4, 5.4, 52.2],
     );
-    await tolerance();
+    await choose("exact");
     await capture("totals");
     await toggle("Суммарные фильтры");
     assert.equal(
@@ -710,7 +704,7 @@ Item Level: 81
       ),
     );
     await capture("invalid");
-    await run('document.querySelector("footer select").focus()');
+    await run('document.querySelector("footer input[value=key]").focus()');
     await keyboard.sendCommand("Input.dispatchKeyEvent", {
       type: "keyDown",
       key: "Tab",
