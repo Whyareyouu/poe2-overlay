@@ -577,6 +577,15 @@ Item Level: 81
     w.webContents.send("panel", shroud);
     await new Promise((resolve) => setTimeout(resolve, 250));
     await capture("short");
+    assert.equal(
+      await run('document.querySelector("footer input").checked'),
+      false,
+    );
+    assert.equal(
+      lastStats.find((f) => f.id === "pseudo.pseudo_total_elemental_resistance")
+        .value.min,
+      58,
+    );
     assert.ok(await allVisible(), "Vile Robe should still fit at 740px");
     const optionActive = (name) =>
       run(
@@ -597,7 +606,6 @@ Item Level: 81
       control.dispatchEvent(new Event("change", { bubbles: true }));
     })()`);
     await selectPreset("item");
-    await tolerance();
     assert.deepEqual(
       await run(`[...document.querySelectorAll('[data-kind=stat]')]
         .filter(row => row.textContent.includes("increased Energy Shield"))

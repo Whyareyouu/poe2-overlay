@@ -319,11 +319,11 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
     (item.rarity === "Gem" &&
       !item.base.startsWith("Uncut ") &&
       item.filters.some((f) => f.id === "gem_level"));
+  const [broad, setBroad] = useState(false);
   const [rows, set] = useState(() =>
-    auto ? similar(item.filters) : item.filters,
+    auto ? similar(item.filters, broad) : item.filters,
   );
   const [preset, setPreset] = useState(auto ? "key" : "item");
-  const [broad, setBroad] = useState(auto);
   const [showTotals, setShowTotals] = useState(true);
   const firstTotal = rows.findIndex((f) => f.tag === "pseudo");
   const combined = rows.filter((f) => f.tag === "pseudo");
