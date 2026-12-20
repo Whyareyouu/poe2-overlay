@@ -268,14 +268,13 @@
     border-radius: 4px;
   }
   .hero {
-    height: 258px;
-    background:
-      linear-gradient(90deg, #0e1212ce, transparent 61%),
-      url("./hero.png") center 38% / cover;
+    min-height: 232px;
+    background: #151412;
+    isolation: isolate;
     border-color: #927243;
     border-radius: 2px;
     box-shadow: inset 0 0 32px #0005;
-    padding: 30px 34px;
+    padding: 26px 34px;
   }
   .corner {
     position: absolute;
@@ -303,21 +302,11 @@
     transform: scale(-1);
   }
   .hero h1 {
-    font: 48px Georgia;
-    margin: 9px 0 6px;
+    font: 31px Georgia;
+    margin: 0;
     color: #fff0d6;
     letter-spacing: 0.25px;
     text-shadow: 0 2px 6px #000;
-  }
-  .hero .label {
-    color: #edc287;
-    font-size: 12px;
-    letter-spacing: 2px;
-  }
-  .hdetails {
-    font-size: 16px;
-    color: #e5decf;
-    gap: 12px;
   }
   .diamond {
     width: 5px;
@@ -327,7 +316,7 @@
   }
   .xp {
     width: 352px;
-    margin-top: 30px;
+    margin-top: 20px;
     font-size: 14px;
     color: #c9c4b8;
   }
@@ -884,13 +873,9 @@
     font-size: clamp(18px, 1.7vw, 21px);
   }
   .hero h1 {
-    max-width: 56%;
+    max-width: 100%;
   }
-  .hero {
-    background-size: cover;
-    min-height: 258px;
-    height: auto;
-  }
+
   .corner {
     pointer-events: none;
   }
@@ -1194,9 +1179,7 @@
     .metric {
       padding: 0 16px;
     }
-    .hero {
-      background-position: 66% 40%;
-    }
+
     .tradebar .search {
       width: 185px;
     }
@@ -1280,6 +1263,94 @@
     }
     .guide .steps {
       height: 450px;
+    }
+  }
+
+  .class-art {
+    position: absolute;
+    inset: 0 0 0 auto;
+    width: 62%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center 30%;
+    mask-image: linear-gradient(90deg, transparent, #000 38%);
+    z-index: -1;
+  }
+  .identity {
+    display: flex;
+    align-items: center;
+    gap: 24px;
+    width: 53%;
+    min-height: 114px;
+  }
+  .bio {
+    min-width: 0;
+    padding-bottom: 18px;
+    text-shadow: 0 1px 5px #000;
+  }
+  .name-row {
+    display: flex;
+    align-items: center;
+    gap: 6px 12px;
+    flex-wrap: wrap;
+  }
+  .name-row span {
+    border-left: 1px solid #6f5c3a;
+    padding-left: 12px;
+    color: #dfd5c7;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .portrait img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .bio .hdetails {
+    margin-top: 8px;
+    font-size: 14px;
+    color: #c9c4b8;
+    overflow-wrap: anywhere;
+  }
+  .medal {
+    width: 80px;
+    flex: none;
+    text-align: center;
+  }
+  .portrait {
+    overflow: hidden;
+    display: block;
+    width: 100%;
+    aspect-ratio: 1;
+    border-radius: 50%;
+    border: 3px solid #c5a263;
+    outline: 1px solid #967544;
+    outline-offset: 3px;
+  }
+  .medal strong {
+    display: block;
+    margin-top: 8px;
+    font: 21px Georgia;
+    color: var(--light);
+  }
+  @media (max-width: 1100px) {
+    .hero h1 {
+      font-size: 26px;
+    }
+    .name-row {
+      align-items: flex-start;
+      flex-direction: column;
+    }
+    .name-row span {
+      border-left: none;
+      padding: 0;
+    }
+    .medal {
+      width: 66px;
+    }
+    .identity {
+      gap: 16px;
     }
   }
 }

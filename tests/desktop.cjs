@@ -217,7 +217,21 @@ app
           'document.querySelectorAll("aside button").length===6&&!document.body.innerText.includes("Маркетплейс")',
         );
         await check('!!document.querySelector(".hero")');
+        async function checkArt(id) {
+          await check(`(async () => {
+            const icon = document.querySelector(".medal img")
+            const art = document.querySelector(".class-art")
+            if (!icon || !art) return false
+            await Promise.all([icon.decode(), art.decode()])
+            return icon.src.endsWith("/classes/${id}.webp") && art.src.endsWith("/classes/${id}-bg.webp")
+          })()`);
+        }
+        await checkArt("pathfinder");
         await capture("character");
+        await click("Сменить персонажа");
+        await click("Serapha");
+        await checkArt("bloodmage");
+        await capture("bloodmage");
         await click("Сменить персонажа");
         await click("Eldrin");
         await check(
@@ -238,6 +252,7 @@ app
         await check(
           'document.body.innerText.includes("Imported")&&document.body.innerText.includes("Ember")',
         );
+        await checkArt("ranger");
         await page("trades");
         await capture("trades");
         await click("Покупки");

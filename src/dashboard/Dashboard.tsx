@@ -279,7 +279,7 @@ export function Dashboard({ p }: { p: Panel }) {
                       close();
                     }}
                   >
-                    {v.name} · {v.class} · {v.level}
+                    {v.name} · {v.ascendancy || v.class} · {v.level}
                   </button>
                   {!demo && (
                     <button

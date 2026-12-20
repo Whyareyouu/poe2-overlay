@@ -8,6 +8,7 @@ export type Gear = {
 export type Hero = {
   name: string;
   class: string;
+  ascendancy?: string;
   level: number;
   league: string;
   experience?: number;
@@ -76,6 +77,9 @@ export function parseHero(raw: unknown): Hero {
   return {
     name: c.name.trim(),
     class: c.class.trim(),
+    ascendancy: [c.ascendancy, c.ascendancyClass, c.ascendancyName]
+      .find((v): v is string => typeof v === "string" && !!v.trim())
+      ?.trim(),
     level: c.level,
     league: String(c.league || ""),
     experience: typeof c.experience === "number" ? c.experience : undefined,
@@ -86,9 +90,10 @@ export function parseHero(raw: unknown): Hero {
 export const examples: Hero[] = [
   {
     name: "Vaelora",
-    class: "Следопыт",
+    class: "Охотница",
+    ascendancy: "Следопыт",
     level: 87,
-    league: "Охотница",
+    league: "Conquerors of Wraeclast",
     stats: {
       life: 2846,
       mana: 818,
@@ -117,7 +122,8 @@ export const examples: Hero[] = [
     name: "Eldrin",
     class: "Монах",
     level: 52,
-    league: "Послушник Чаюлы",
+    league: "Standard",
+    ascendancy: "Служитель Чаюлы",
     stats: {
       life: 1580,
       mana: 690,
@@ -130,6 +136,27 @@ export const examples: Hero[] = [
       dex: 134,
       int: 155,
       xp: 39,
+    },
+    gear: [],
+  },
+  {
+    name: "Serapha",
+    class: "Witch",
+    ascendancy: "Blood Mage",
+    level: 92,
+    league: "Monastery of the Keepers",
+    stats: {
+      life: 3380,
+      mana: 940,
+      energyShield: 1020,
+      fire: 75,
+      cold: 70,
+      lightning: 75,
+      chaos: 54,
+      str: 105,
+      dex: 90,
+      int: 302,
+      xp: 46,
     },
     gear: [],
   },

@@ -1,8 +1,8 @@
+import { portrait } from "./classes";
 import { useState } from "react";
 import {
   UsersRound,
   ChevronDown,
-  BowArrow,
   Heart,
   Droplet,
   Shield,
@@ -53,6 +53,7 @@ export function Character({
   const [all, expand] = useState(false);
   const [item, show] = useState<Gear>();
   const { stats: s, gear } = hero;
+  const art = portrait(hero);
   const number = (value?: number) => value?.toLocaleString("ru-RU") ?? "—";
   return (
     <>
@@ -66,19 +67,33 @@ export function Character({
       </Heading>
       <section className="hero">
         <Corners />
-        <div className="label">
-          <BowArrow size={20} />
-          {hero.class}
-        </div>
-        <h1 title={hero.name}>{hero.name}</h1>
-        <div className="row hdetails">
-          {hero.league && (
-            <>
-              {hero.league}
-              <i className="diamond" />
-            </>
-          )}
-          Уровень {hero.level}
+        {art && <img className="class-art" src={art.background} alt="" />}
+        <div className="identity">
+          <div className="medal">
+            <span className="portrait">
+              {art ? (
+                <img
+                  alt={art.name}
+                  src={art.avatar}
+                  style={
+                    art.focus
+                      ? { transform: "scale(5)", transformOrigin: art.focus }
+                      : undefined
+                  }
+                />
+              ) : (
+                <img src="./lens.png" alt="" />
+              )}
+            </span>
+            <strong aria-label={"Уровень " + hero.level}>{hero.level}</strong>
+          </div>
+          <div className="bio">
+            <div className="name-row">
+              <h1 title={hero.name}>{hero.name}</h1>
+              <span>{art?.name ?? hero.class}</span>
+            </div>
+            <div className="hdetails">{hero.league}</div>
+          </div>
         </div>
         <div className="xp">
           {s.xp != null && hero.level < 100 ? (
