@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import {
   Coins,
   Keyboard,
@@ -6,12 +6,16 @@ import {
   Monitor,
   Cog,
   Eye,
+  UserRound,
+  Pencil,
+  Info,
   Check,
   KeyRound,
   RotateCcw,
 } from "lucide-react";
 import { defaults, type Panel, type Settings as Config } from "./model";
 import { age, money } from "./price";
+import { Heading, PanelTitle } from "./dashboard/shared";
 import s from "./settings.module.css";
 const tabs = [
   ["Основные", Cog],
@@ -20,47 +24,67 @@ const tabs = [
 ] as const;
 function Hotkey({
   label,
+  description,
   value,
   onChange,
 }: {
   label: string;
+  description: string;
   value: string;
   onChange: (v: string) => void;
 }) {
   const [active, focus] = useState(false);
   return (
-    <label className={s.key}>
-      {label}
-      <input
-        readOnly
-        value={active ? "Нажмите клавиши" : value}
-        onFocus={() => focus(true)}
-        onBlur={() => focus(false)}
-        onKeyDown={(e) => {
-          if (e.key === "Tab" || e.key === "Escape") return;
-          e.preventDefault();
-          const k = e.code.replace(/^(Key|Digit)/, "");
-          if (!/^([A-Z0-9]|F([1-9]|10|11))$/.test(k)) return;
-          onChange(
-            [
-              e.ctrlKey ? "Ctrl" : "",
-              e.altKey ? "Alt" : "",
-              e.shiftKey ? "Shift" : "",
-              k,
-            ]
-              .filter(Boolean)
-              .join("+"),
-          );
-          e.currentTarget.blur();
-        }}
-      />
+    <label className="row setting">
+      <span>
+        {label}
+        <span className="sub">{description}</span>
+      </span>
+      <span className="hotkey right">
+        <Pencil size={15} />
+        <input
+          readOnly
+          aria-label={label}
+          value={active ? "Нажмите клавиши" : value.replaceAll("+", " + ")}
+          onFocus={() => focus(true)}
+          onBlur={() => focus(false)}
+          onKeyDown={(e) => {
+            if (e.key === "Tab" || e.key === "Escape") return;
+            e.preventDefault();
+            const k = e.code.replace(/^(Key|Digit)/, "");
+            if (!/^([A-Z0-9]|F([1-9]|10|11))$/.test(k)) return;
+            onChange(
+              [
+                e.ctrlKey ? "Ctrl" : "",
+                e.altKey ? "Alt" : "",
+                e.shiftKey ? "Shift" : "",
+                k,
+              ]
+                .filter(Boolean)
+                .join("+"),
+            );
+            e.currentTarget.blur();
+          }}
+        />
+      </span>
     </label>
   );
 }
-export function Settings({ p }: { p: Panel }) {
+export function Settings({
+  p,
+  linked,
+  accountButton,
+  tab,
+  select,
+}: {
+  tab: number;
+  select: (i: number) => void;
+  p: Panel;
+  linked: boolean;
+  accountButton: ReactNode;
+}) {
   const [draft, set] = useState<Config>(p.settings);
-  const [tab, select] = useState(0),
-    [status, note] = useState(""),
+  const [status, note] = useState(""),
     [busy, wait] = useState(false),
     [key, change] = useState(""),
     [remove, clear] = useState(false);
@@ -96,86 +120,94 @@ export function Settings({ p }: { p: Panel }) {
     </label>
   );
   return (
-    <main className={s.page}>
-      <header>
-        <img src="./lens.png" width={48} height={48} />
-        <div>
-          <h1>Wraeclast Lens</h1>
-          <small>PATH OF EXILE 2 · EN</small>
-        </div>
-        <span className={s.market} data-ok={book && !book.Stale && !p.issue}>
-          {book ? book.League : "PoE2 Scout"}
-          <small>
-            {book ? age(book) : p.issue ? "Нет связи" : "Обновление цен…"}
-          </small>
-        </span>
-      </header>
-      <nav>
+    <section className={s.page}>
+      <Heading title="Настройки" />
+      <nav className="row tabs">
         {tabs.map(([t, Icon], i) => (
-          <button key={i} aria-pressed={tab === i} onClick={() => select(i)}>
+          <button
+            className={"plain row tab " + (tab === i ? "on" : "")}
+            key={i}
+            aria-pressed={tab === i}
+            onClick={() => select(i)}
+          >
             <Icon size={16} /> {t}
           </button>
         ))}
       </nav>
-      <div className={s.body}>
+      <div className={tab ? s.body : undefined}>
         {tab === 0 && (
           <>
-            <h2>
-              <Coins /> Рынок
-            </h2>
-            <section className={s.two}>
-              <label>
-                Лига
-                <select
-                  value={draft.league}
-                  onChange={(e) => patch({ league: e.target.value })}
-                >
-                  <option value="">Текущая лига · Авто</option>
-                  {[...new Set([...(book?.Leagues ?? []), draft.league])]
-                    .filter(Boolean)
-                    .map((l) => (
-                      <option key={l}>{l}</option>
-                    ))}
-                </select>
-              </label>
-              <label>
-                Валюта
-                <select
-                  value={draft.currency}
-                  onChange={(e) => patch({ currency: e.target.value })}
-                >
-                  {["Auto", "Exalted", "Chaos", "Divine"].map((l) => (
-                    <option key={l} value={l}>
-                      {l === "Auto" ? "Авто · ex → c → div" : l + " Orb"}
-                    </option>
-                  ))}
-                </select>
-              </label>
+            <section className="panel">
+              <PanelTitle icon={UserRound} title="Аккаунт Path of Exile" />
+              <div className="row setting">
+                <div className="account">
+                  <UserRound size={24} />
+                </div>
+                <div>
+                  {linked ? "Аккаунт привязан" : "Аккаунт не привязан"}
+                  <div className="sub">
+                    {linked
+                      ? "Персонажи доступны на главном экране."
+                      : "Привяжите аккаунт, чтобы загрузить персонажей и их экипировку."}
+                  </div>
+                </div>
+                <div className="right">{accountButton}</div>
+              </div>
             </section>
-            <h2>
-              <Keyboard /> Горячие клавиши
-            </h2>
-            <section className={s.two}>
+            <section className="panel keys">
+              <PanelTitle icon={Keyboard} title="Горячие клавиши">
+                <button
+                  className="plain row gold"
+                  onClick={() =>
+                    patch({
+                      item: defaults.item,
+                      scan: defaults.scan,
+                      advancedCopy: defaults.advancedCopy,
+                    })
+                  }
+                >
+                  <RotateCcw size={15} />
+                  По умолчанию
+                </button>
+              </PanelTitle>
               <Hotkey
                 label="Оценка предмета"
+                description="Показывает цену предмета под курсором."
                 value={draft.item}
                 onChange={(item) => patch({ item })}
               />
               <Hotkey
                 label="Сканирование окна"
+                description="Распознаёт награды на экране игры."
                 value={draft.scan}
                 onChange={(scan) => patch({ scan })}
               />
+              <label className="row setting">
+                <span>
+                  Копирование тиров модификаторов
+                  <span className="sub">
+                    Для расширенного описания предмета используется Ctrl + Alt +
+                    C.
+                  </span>
+                </span>
+                <input
+                  className="switch right"
+                  type="checkbox"
+                  role="switch"
+                  checked={draft.advancedCopy}
+                  onChange={(e) => patch({ advancedCopy: e.target.checked })}
+                />
+              </label>
             </section>
-            {toggle(
-              "advancedCopy",
-              "Копировать тиры модификаторов через Ctrl+Alt+C",
-            )}
-            <p>
-              Нажмите на поле для переназначения. Сочетания работают в окне
-              игры. Если игра не копирует предмет, отключите копирование тиров
-              для обычного Ctrl+C.
+            <p className="row muted small info">
+              <Info size={16} />
+              Чтобы изменить сочетание, нажмите на поле справа и введите новые
+              клавиши.
             </p>
+          </>
+        )}
+        {tab === 1 && (
+          <>
             <h2>
               <ScanLine /> Распознавание наград
             </h2>
@@ -188,10 +220,6 @@ export function Settings({ p }: { p: Panel }) {
               Сканирование обрабатывает один снимок окна локально. Для
               обновления нажмите сочетание ещё раз.
             </p>
-          </>
-        )}
-        {tab === 1 && (
-          <>
             <h2>
               <Monitor /> Отображение
             </h2>
@@ -251,6 +279,39 @@ export function Settings({ p }: { p: Panel }) {
         {tab === 2 && (
           <>
             <h2>
+              <Coins /> Лига и валюта
+            </h2>
+            <section className={s.two}>
+              <label>
+                Лига
+                <select
+                  value={draft.league}
+                  onChange={(e) => patch({ league: e.target.value })}
+                >
+                  <option value="">Текущая лига · Авто</option>
+                  {[...new Set([...(book?.Leagues ?? []), draft.league])]
+                    .filter(Boolean)
+                    .map((l) => (
+                      <option key={l}>{l}</option>
+                    ))}
+                </select>
+              </label>
+              <label>
+                Валюта
+                <select
+                  value={draft.currency}
+                  onChange={(e) => patch({ currency: e.target.value })}
+                >
+                  {["Auto", "Exalted", "Chaos", "Divine"].map((l) => (
+                    <option key={l} value={l}>
+                      {l === "Auto" ? "Авто · ex → c → div" : l + " Orb"}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </section>
+            <p>{book ? age(book) : p.issue || "Обновление цен…"}</p>{" "}
+            <h2>
               <Coins /> Курс обмена
             </h2>
             <section className={s.two}>
@@ -309,13 +370,26 @@ export function Settings({ p }: { p: Panel }) {
           "This product is not affiliated with or endorsed by Grinding Gear Games."}
       </div>
       <footer>
-        <button onClick={window.lens.demo}>
+        <button className="btn" onClick={window.lens.demo}>
           <Eye size={16} /> Пример оценки
         </button>
-        <button className={s.primary} disabled={busy} onClick={save}>
+        <div className="grow" />
+        <button
+          className="btn flat"
+          disabled={busy}
+          onClick={() => {
+            set(p.settings);
+            change("");
+            clear(false);
+            note("");
+          }}
+        >
+          Отмена
+        </button>
+        <button className="btn main" disabled={busy} onClick={save}>
           <Check size={17} /> Сохранить
         </button>
       </footer>
-    </main>
+    </section>
   );
 }

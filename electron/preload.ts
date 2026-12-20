@@ -15,6 +15,7 @@ const api: Bridge = {
     ipcRenderer.send("ready");
   },
   save: (s, key, remove) => ipcRenderer.invoke("save", s, key, remove),
+  account: (action, name) => ipcRenderer.invoke("account", action, name),
   demo: () => ipcRenderer.send("demo"),
   listings: (token, league, query) =>
     ipcRenderer.invoke("listings", token, league, query),

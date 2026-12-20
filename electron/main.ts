@@ -1,3 +1,4 @@
+import { PoeAccount } from "./account";
 import type { Book } from "../src/price";
 import { example, validate } from "./config";
 import { readFileSync, existsSync, writeFileSync, renameSync } from "node:fs";
@@ -67,9 +68,16 @@ function panel(w: BrowserWindow, p: Panel) {
   w.webContents.send("panel", { ...p, book, issue, hasKey: !!apiKey });
 }
 function windowFor(hud: boolean) {
+  const area = screen.getPrimaryDisplay().workAreaSize;
   const w = new BrowserWindow({
-    width: 720,
-    height: 740,
+    width: hud ? 720 : Math.min(1280, area.width),
+    height: hud ? 740 : Math.min(856, area.height),
+    ...(!hud && {
+      minWidth: Math.min(800, area.width),
+      minHeight: Math.min(580, area.height),
+      titleBarStyle: "hidden" as const,
+      titleBarOverlay: { height: 55, color: "#191918", symbolColor: "#d5c6aa" },
+    }),
     useContentSize: true,
     icon: path.join(__dirname, "../dist/lens.png"),
     show: false,
@@ -116,8 +124,9 @@ function hide() {
   overlay.hide();
   void go.call("watch", { visible: false }).catch(console.error);
 }
-function showSettings() {
-  panel(preferences, { mode: "settings", text: "", settings });
+function showDashboard(openSettings = false) {
+  panel(preferences, { mode: "settings", text: "", settings, openSettings });
+  if (preferences.isMinimized()) preferences.restore();
   preferences.show();
 }
 function show(p: Panel, b?: Bounds) {
@@ -353,7 +362,12 @@ function launch() {
     if (e.sender === preferences.webContents) preferences.hide();
     else hide();
   });
-  ipcMain.on("settings", showSettings);
+  const account = new PoeAccount();
+  ipcMain.handle("account", (e, action, name) => {
+    if (e.sender !== preferences.webContents) throw Error("Неверное окно");
+    return account.run(action, name);
+  });
+  ipcMain.on("settings", () => showDashboard(true));
   preferences = windowFor(false);
   overlay = windowFor(true);
   // Only a manual move emits will-move. Ignore the initial mouse press
@@ -373,11 +387,12 @@ function launch() {
   tray.setToolTip("Wraeclast Lens");
   tray.setContextMenu(
     Menu.buildFromTemplate([
-      { label: "Настройки", click: showSettings },
+      { label: "Открыть Wraeclast Lens", click: () => showDashboard() },
+      { label: "Настройки", click: () => showDashboard(true) },
       { label: "Выход", click: () => app.quit() },
     ]),
   );
-  tray.on("click", showSettings);
+  tray.on("click", () => showDashboard());
   go = backend(
     path.join(resources, "lens.exe"),
     app.getPath("userData"),
@@ -425,15 +440,15 @@ function launch() {
   void refresh();
   setInterval(refresh, 15 * 60 * 1000);
   void go.call("bind", settings).catch((e) => {
-    showSettings();
+    showDashboard(true);
     warn(e.message);
   });
-  if (!process.argv.includes("--tray")) showSettings();
+  if (!process.argv.includes("--tray")) showDashboard();
 }
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on("second-instance", () => {
-    if (preferences) showSettings();
+    if (preferences) showDashboard();
   });
   app.on("before-quit", () => {
     quitting = true;

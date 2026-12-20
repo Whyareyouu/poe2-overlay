@@ -71,6 +71,11 @@ app
       assert.equal(closes, 1);
       ipcMain.off("close", count);
     }
+    ipcMain.handle("account", () => ({
+      configured: false,
+      linked: false,
+      names: [],
+    }));
     const book = {
       League: "Standard",
       Prices: { Cursecarver: 600 },
@@ -183,8 +188,10 @@ app
         (await w.webContents.capturePage()).toPNG(),
       );
     };
+    await w.webContents.executeJavaScript("localStorage.clear()");
     for (const mode of ["settings", "item"]) {
       if (mode === "item") w.setContentSize(635, 820);
+      else w.setContentSize(1280, 856);
       w.webContents.send("panel", {
         settings,
         mode,
@@ -193,6 +200,96 @@ app
         revision: 1,
       });
       await new Promise((resolve) => setTimeout(resolve, 450));
+      if (mode === "settings") {
+        const press = async (expr) => {
+          await w.webContents.executeJavaScript(expr);
+          await new Promise((resolve) => setTimeout(resolve, 80));
+        };
+        const page = (name) =>
+          press(`document.querySelector('[data-page="${name}"]').click()`);
+        const click = (label) =>
+          press(
+            `[...document.querySelectorAll("main button,dialog button")].find(b=>b.textContent.includes("${label}")&&b.offsetHeight).click()`,
+          );
+        const check = async (expr) =>
+          assert.ok(await w.webContents.executeJavaScript(expr), expr);
+        await check(
+          'document.querySelectorAll("aside button").length===6&&!document.body.innerText.includes("Маркетплейс")',
+        );
+        await check('!!document.querySelector(".hero")');
+        await capture("character");
+        await click("Сменить персонажа");
+        await click("Eldrin");
+        await check(
+          'document.querySelector(".hero").innerText.includes("Eldrin")',
+        );
+        await click("Сменить персонажа");
+        await click("Vaelora");
+        await click("Все слоты");
+        await check('document.querySelectorAll(".item").length===8');
+        await click("Сменить персонажа");
+        await press(`(() => {
+       const input=document.querySelector("dialog input[type=file]")
+       const transfer=new DataTransfer()
+       transfer.items.add(new File([JSON.stringify({name:"Imported",level:42,class:"Ranger",equipment:[{name:"Ember",baseType:"Ruby Ring",inventoryId:"Ring"}]})],"test.json"))
+       input.files=transfer.files
+       input.dispatchEvent(new Event("change",{bubbles:true}))
+      })()`);
+        await check(
+          'document.body.innerText.includes("Imported")&&document.body.innerText.includes("Ember")',
+        );
+        await page("trades");
+        await capture("trades");
+        await click("Покупки");
+        await check('!document.body.innerText.includes("Продажа")');
+        await click("Добавить");
+        await press(
+          'document.querySelector("dialog input[name=item]").value="Smoke";document.querySelector("dialog input[name=player]").value="Test";document.querySelector("dialog form").requestSubmit()',
+        );
+        await check(
+          'document.body.innerText.includes("Smoke")&&!document.querySelector("dialog")',
+        );
+        await page("campaign");
+        await click("Акт 6");
+        await check('document.body.innerText.includes("Corrupted Expanse")');
+        await click("Акт 1");
+        await click("Завершить этап");
+        await check('document.querySelector(".step.done")!==null');
+        await click("Завершить этап");
+        await capture("campaign");
+        for (const helper of ["craft", "build"]) {
+          await page(helper);
+          await check('document.body.innerText.includes("В РАЗРАБОТКЕ")');
+          await capture(helper);
+          await click("К персонажу");
+        }
+
+        w.setContentSize(800, 600);
+        for (const section of ["character", "trades", "campaign", "settings"]) {
+          await page(section);
+          await check(
+            'document.querySelector("main").scrollWidth<=document.querySelector("main").clientWidth+1',
+          );
+          await check(
+            'document.querySelector("aside").scrollWidth<=document.querySelector("aside").clientWidth+1',
+          );
+          await capture("small-" + section);
+        }
+        w.setContentSize(1280, 856);
+        await page("settings");
+        await click("Привязать аккаунт");
+        await check('!!document.querySelector("dialog input[type=file]")');
+        await press('document.querySelector("dialog button").click()');
+        await click("Оверлей");
+        await check('document.body.innerText.includes("Распознавание наград")');
+        await click("Оценка");
+        await check('document.body.innerText.includes("StashSage")');
+        await click("Основные");
+        await check(
+          'document.querySelector("aside").scrollWidth<=document.querySelector("aside").clientWidth+1',
+        );
+        await press("localStorage.clear()");
+      }
       const text = await w.webContents.executeJavaScript(
         "document.body.innerText",
       );

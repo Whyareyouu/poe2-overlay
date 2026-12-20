@@ -23,6 +23,7 @@ export const defaults = {
 export type Settings = typeof defaults;
 export type Hit = { name: string; x: number; y: number; count: number };
 export type Panel = {
+  openSettings?: boolean;
   hasKey?: boolean;
   hits?: Hit[];
   mode: "settings" | "item" | "message" | "scan";
@@ -38,6 +39,10 @@ export type Panel = {
 export type Bridge = {
   listen: (fn: (panel: Panel) => void) => void;
   save: (s: Settings, key: string, remove: boolean) => Promise<void>;
+  account: (
+    action: "connect" | "list" | "get" | "disconnect",
+    name?: string,
+  ) => Promise<import("./dashboard/profile").Account>;
   demo: () => void;
   listings: (
     token: number,
