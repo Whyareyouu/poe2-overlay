@@ -119,6 +119,37 @@ test("unreadable stats do not invent a difference; manual base-only searches use
     ).estimate,
   ).toMatchObject({ adjusted: false, value: 33 });
 });
+test("both medians use the same fully comparable offers even when correction changes their order", () => {
+  const partial = offer(1);
+  partial.item.explicitMods = ["+100 to maximum Life"];
+  const result = compare(
+    {
+      id: "sample",
+      total: 80,
+      at: 1,
+      listings: [
+        partial,
+        offer(20, "exalted", 0.9),
+        offer(22),
+        offer(30),
+        offer(1, "unknown"),
+      ],
+    },
+    robe,
+    filters,
+    book,
+  );
+  expect(result).toMatchObject({ total: 80, loaded: 5, targetCount: 3 });
+  expect(result.offers).toHaveLength(5);
+  expect(result.offers[0].matched).toBe(2);
+  expect(result.offers[0].excluded).toContain("Elemental Resistance");
+  expect(result.offers[0].delta).toBeUndefined();
+  expect(result.offers[4].excluded).toContain("unknown");
+  expect(result.estimate).toMatchObject({ count: 3, raw: 22 });
+  expect(result.estimate?.value).toBeCloseTo(26.62);
+  expect(evaluate(partial).estimate).toBeUndefined();
+  expect(evaluate(offer(20), offer(40)).estimate?.raw).toBe(30);
+});
 test.runIf(process.env.TRADE_LIVE === "1")(
   "live Standard listing search",
   async () => {

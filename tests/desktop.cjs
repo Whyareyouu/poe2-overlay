@@ -73,6 +73,7 @@ app
     const book = {
       League: "Standard",
       Prices: { Cursecarver: 600 },
+      UniqueCategories: { Cursecarver: "wand" },
       Rates: { exalted: 1, chaos: 12, divine: 300 },
       Leagues: ["Standard"],
       Updated: 1700000000,
@@ -128,6 +129,7 @@ app
       assert.equal(body.query.type, "Acrid Wand");
       return {
         id: "demo",
+        total: 80,
         at: Date.now(),
         listings: Array.from({ length: 10 }, (_, i) => ({
           item: {
@@ -140,6 +142,7 @@ app
                 mods: [{ tier: "S3" }],
               },
               "38% more Spell Damage",
+              ...(i >= 7 ? ["49% increased Mana Regeneration Rate"] : []),
             ],
           },
           listing: {
@@ -178,7 +181,13 @@ app
         await settingsClick;
         assert.equal(queries, 1);
         assert.ok(
-          text.includes("Example#0000") && text.includes("В расчёте 10"),
+          text.includes("Example#0000") &&
+            text.includes(
+              "Найдено 80 · Загружено 10 · В расчёте 3 · Мало данных",
+            ) &&
+            text.includes("Нижняя цена неосквернённой версии") &&
+            text.includes("2/3") &&
+            text.includes("3/3"),
           text,
         );
         await checkDismiss("section [aria-expanded]");
@@ -194,7 +203,7 @@ app
         );
         assert.ok(
           await w.webContents.executeJavaScript(
-            "document.body.innerText.includes('Cursecarver Acrid Wand')",
+            "document.body.innerText.includes('Cursecarver Acrid Wand') && document.body.innerText.includes('Вне расчёта · Не удалось сравнить 49% increased Mana Regeneration Rate')",
           ),
         );
         await w.webContents.executeJavaScript(
@@ -272,7 +281,10 @@ Item Level: 81
     );
     assert.equal(robes, 2, robeText);
     assert.ok(
-      robeText.includes("Поиск расширен") && robeText.includes("≈ 25.9 ex"),
+      robeText.includes("Поиск расширен") &&
+        robeText.includes("Снят при расширении") &&
+        robeText.includes("≈ 25.9 ex") &&
+        robeText.includes("Медиана без поправки 20 ex"),
       robeText,
     );
     writeFileSync(

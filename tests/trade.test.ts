@@ -20,14 +20,19 @@ test("one search and one fetch for at most 10 offers, cached per league", async 
     .mockResolvedValueOnce(
       Response.json({
         id,
+        total: 80,
         result: [null, ...Array.from({ length: 15 }, (_, i) => String(i))],
       }),
     )
-    .mockResolvedValueOnce(Response.json({ result: [{ item: { ilvl: 81 } }] }))
+    .mockResolvedValueOnce(
+      Response.json({ result: [null, { item: { ilvl: 81 } }] }),
+    )
     .mockResolvedValueOnce(Response.json({ id, result: [] }));
   vi.stubGlobal("fetch", fetch);
   const client = new TradeClient();
   const data = await client.search("Trade League", query);
+  expect(data.total).toBe(80);
+  expect(data.listings).toHaveLength(1);
   expect(data.listings[0].item.ilvl).toBe(81);
   expect(await client.search("Trade League", query)).toEqual(data);
   expect(fetch.mock.calls[0][0]).toBe(
@@ -41,13 +46,11 @@ test("one search and one fetch for at most 10 offers, cached per league", async 
   expect(fetch).toHaveBeenCalledTimes(3);
 });
 test("HTML challenge is reported without a redirect", async () => {
-  const fetch = vi
-    .fn()
-    .mockResolvedValue(
-      new Response("Just a moment", {
-        headers: { "Content-Type": "text/html" },
-      }),
-    );
+  const fetch = vi.fn().mockResolvedValue(
+    new Response("Just a moment", {
+      headers: { "Content-Type": "text/html" },
+    }),
+  );
   vi.stubGlobal("fetch", fetch);
   await expect(new TradeClient().search("Standard", query)).rejects.toThrow(
     "браузере",

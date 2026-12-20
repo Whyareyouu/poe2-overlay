@@ -16,7 +16,10 @@ function elapsed(indexed?: string) {
   return Math.floor(min / 1440) + " д";
 }
 
-export function Offers({ offers }: Pick<Comparison, "offers">) {
+export function Offers({
+  offers,
+  targetCount,
+}: Pick<Comparison, "offers" | "targetCount">) {
   const [open, select] = useState(-1);
   if (!offers.length)
     return (
@@ -28,8 +31,8 @@ export function Offers({ offers }: Pick<Comparison, "offers">) {
     <section className={s.offers} aria-label="Объявления PoE2 Trade">
       <div className={s.head}>
         <span>Цена · {offers.length}</span>
-        <span title="Среднее отличие характеристик аналога от вашей вещи">
-          Статы
+        <span title="Число сопоставленных характеристик и среднее отклонение от вашей вещи">
+          Сравнено
         </span>
         <span>iLvl</span>
         <span>Кач.</span>
@@ -38,7 +41,19 @@ export function Offers({ offers }: Pick<Comparison, "offers">) {
       </div>
       {offers.map(
         (
-          { price, delta, quality, ilvl, account, indexed, lines, tiers, name },
+          {
+            price,
+            delta,
+            quality,
+            ilvl,
+            account,
+            indexed,
+            lines,
+            tiers,
+            name,
+            matched,
+            excluded,
+          },
           i,
         ) => {
           const percent = delta == null ? null : Math.round(delta * 100);
@@ -60,10 +75,20 @@ export function Offers({ offers }: Pick<Comparison, "offers">) {
                         ? "c"
                         : price.currency}
                 </span>
-                <span title="Характеристики аналога относительно вашей вещи">
-                  {percent == null
-                    ? "—"
-                    : (percent > 0 ? "+" : "") + percent + "%"}
+                <span
+                  className={excluded ? s.excluded : undefined}
+                  title={
+                    excluded
+                      ? "Вне расчёта · " + excluded
+                      : "Сравнено характеристик и среднее отклонение"
+                  }
+                >
+                  {targetCount > 0 && `${matched}/${targetCount} `}
+                  {excluded
+                    ? "×"
+                    : percent == null
+                      ? "—"
+                      : (percent > 0 ? "+" : "") + percent + "%"}
                 </span>
                 <span>{ilvl ?? "—"}</span>
                 <span>{quality == null ? "—" : quality + "%"}</span>
@@ -73,6 +98,9 @@ export function Offers({ offers }: Pick<Comparison, "offers">) {
               {open === i && (
                 <div className={s.mods}>
                   <strong>{name}</strong>
+                  {excluded && (
+                    <div className={s.excluded}>Вне расчёта · {excluded}</div>
+                  )}
                   {lines.map((l, j) => (
                     <div key={j} className={s.modLine}>
                       {tiers.has(j) && <Tiers labels={tiers.get(j)!} />}

@@ -25,7 +25,7 @@ import {
 import { Offers } from "./Offers";
 import { Tiers } from "./Tiers";
 import { editFilter } from "./totals";
-import { age, money, quote } from "./price";
+import { age, money, quote, uniqueQuote } from "./price";
 import type { Panel } from "./model";
 import s from "./card.module.css";
 const colors: Record<string, string> = {
@@ -37,9 +37,11 @@ const colors: Record<string, string> = {
 };
 function Row({
   f,
+  dropped,
   change,
 }: {
   f: Filter;
+  dropped: boolean;
   change: (p: Partial<Filter>) => void;
 }) {
   const toggle = () => change({ enabled: !f.enabled });
@@ -66,6 +68,7 @@ function Row({
         <small>{f.enabled ? "◆" : "◇"}</small>
         {f.tiers?.length ? <Tiers labels={f.tiers} /> : null}
         <span className={s.statText}>{f.label}</span>
+        {dropped && <span className={s.roll}>Снят при расширении</span>}
         {f.roll != null && <span className={s.roll}>{f.roll}%</span>}
       </button>
       <div className={s.inputs}>
@@ -122,32 +125,46 @@ function Row({
 function Valuation({
   item,
   p,
-  market,
+  comparison,
   loading,
   modified,
 }: {
   item: Parsed;
   p: Panel;
-  market?: Comparison["estimate"];
+  comparison?: Comparison;
   loading: boolean;
   modified: boolean;
 }) {
   const { book, estimate, settings } = p;
+  const market = comparison?.estimate;
+  const unique = item.rarity === "Unique" ? uniqueQuote(book, item) : undefined;
   const value =
     item.rarity === "Rare"
       ? estimate?.Value
-      : item.rarity === "Unique" && !item.identified
-        ? undefined
-        : quote(
-            book,
-            item.rarity === "Unique"
-              ? [item.name + " " + item.base, item.name]
-              : [item.name, item.base],
-            item.count,
-          );
+      : item.rarity === "Unique"
+        ? unique?.value
+        : quote(book, [item.name, item.base], item.count);
   const fmt = (n: number) =>
     money(n, book ? settings.currency : "Exalted", book);
-  if (market)
+  const sample = comparison && (
+    <small>
+      {comparison.total != null && `Найдено ${comparison.total} · `}
+      Загружено {comparison.loaded} · В расчёте {market?.count ?? 0}
+      {market && market.count < 4 ? " · Мало данных" : ""}
+    </small>
+  );
+  if (market) {
+    const adjusted = fmt(market.value);
+    const raw = fmt(market.raw);
+    const reference = estimate
+      ? "StashSage"
+      : (unique?.label ?? "Базовая цена");
+    const details = [
+      market.low !== market.high && fmt(market.low) + " – " + fmt(market.high),
+      value != null && reference + " ≈ " + fmt(value),
+    ]
+      .filter(Boolean)
+      .join(" · ");
     return (
       <section className={s.value} aria-live="polite">
         <div>
@@ -156,18 +173,17 @@ function Valuation({
             ? "С поправкой на характеристики"
             : "Медиана предложений"}
         </div>
-        <strong>≈ {fmt(market.value)}</strong>
-        <small>
-          {market.low !== market.high &&
-            fmt(market.low) + " – " + fmt(market.high) + " · "}
-          В расчёте {market.count}
-          {market.count < 4 ? " · Мало данных" : ""}
-          {value
-            ? " · " + (estimate ? "StashSage" : "Scout") + " ≈ " + fmt(value)
-            : ""}
-        </small>
+        <strong>
+          ≈ {adjusted}
+          {raw !== adjusted && (
+            <span className={s.raw}>Медиана без поправки {raw}</span>
+          )}
+        </strong>
+        {sample}
+        {details && <small>{details}</small>}
       </section>
     );
+  }
   return (
     <section className={s.value}>
       <div>
@@ -175,7 +191,7 @@ function Valuation({
         {estimate
           ? "Прогноз StashSage"
           : item.rarity === "Unique"
-            ? "Базовая цена · без учёта роллов"
+            ? (unique?.label ?? "Базовая цена без учёта роллов")
             : "Стоимость предмета"}
       </div>
       <strong>
@@ -187,6 +203,7 @@ function Valuation({
               ? "Фильтры изменены"
               : "Недостаточно данных"}
       </strong>
+      {sample}
       {estimate ? (
         <small>
           Диапазон модели {estimate.Low === 0 ? "0" : fmt(estimate.Low)} –{" "}
@@ -198,14 +215,16 @@ function Valuation({
           {loading
             ? "Ищу предложения на PoE2 Trade…"
             : value && book
-              ? "PoE2 Scout · " + age(book)
-              : modified
-                ? "Нажмите «Найти аналоги» для пересчёта"
-                : p.predictionError ||
-                  p.issue ||
-                  (!book
-                    ? "Загрузка цен…"
-                    : "Сравните предложения по фильтрам")}
+              ? age(book)
+              : comparison?.offers.length
+                ? "Нет подходящих аналогов для расчёта"
+                : modified
+                  ? "Нажмите «Найти аналоги» для пересчёта"
+                  : p.predictionError ||
+                    p.issue ||
+                    (!book
+                      ? "Загрузка цен…"
+                      : "Сравните предложения по фильтрам")}
         </small>
       )}
     </section>
@@ -225,7 +244,9 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
   const [submitted, submit] = useState(
     auto ? { filters: rows, automatic: true } : null,
   );
-  const [expanded, expand] = useState(false);
+  const dropped = submitted?.automatic
+    ? rows.findIndex((f, i) => !f.enabled && submitted.filters[i].enabled)
+    : -1;
   const [result, receive] = useState<TradeResult>();
   const [loading, pending] = useState(false);
   const [error, warn] = useState("");
@@ -243,7 +264,6 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
           active && automatic && !data.listings.length && wider(filters);
         if (fallback) {
           set(fallback);
-          expand(true);
           data = await search(fallback);
         }
         if (active) receive(data);
@@ -261,18 +281,19 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
   function changeRows(next: Filter[]) {
     set(next);
     submit(null);
-    expand(false);
     pending(false);
     receive(undefined);
     warn("");
   }
   const comparison = result && compare(result, item, rows, p.book);
   function row(f: Filter, i: number) {
-    if (f.tag === "pseudo" && !showTotals && !f.enabled) return null;
+    if (f.tag === "pseudo" && !showTotals && !f.enabled && i !== dropped)
+      return null;
     return (
       <Row
         key={i}
         f={f}
+        dropped={i === dropped}
         change={(patch) => {
           changeRows(editFilter(rows, i, patch));
         }}
@@ -300,7 +321,7 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
         <GripVertical size={18} aria-label="Перетащите окно за заголовок" />
         <span>
           Wraeclast Lens <i> / </i> {league || "PoE 2"}
-          {expanded && " · Поиск расширен"}
+          {dropped >= 0 && " · Поиск расширен"}
         </span>
         <button aria-label="Настройки" onClick={window.lens.settings}>
           <Settings size={17} />
@@ -374,11 +395,17 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
       <Valuation
         item={item}
         p={p}
-        market={comparison?.estimate}
+        comparison={comparison}
         loading={loading}
         modified={auto && !submitted}
       />
-      {comparison && <Offers key={result?.at} offers={comparison.offers} />}
+      {comparison && (
+        <Offers
+          key={result?.at}
+          offers={comparison.offers}
+          targetCount={comparison.targetCount}
+        />
+      )}
       {error && <div role="alert">{error}</div>}
       <footer>
         <button

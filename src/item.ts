@@ -27,6 +27,7 @@ export type Parsed = {
   count: number;
   filters: Filter[];
   identified: boolean;
+  corrupted: boolean;
 };
 const byText = new Map<string, string[]>();
 const variants = new Map<string, string>();
@@ -341,7 +342,15 @@ export function parse(text: string): Parsed {
     );
   if (!item.identified)
     option("misc_filters", "identified", "Unidentified", "false");
-  return { name, base, rarity, count, filters, identified: !!item.identified };
+  return {
+    name,
+    base,
+    rarity,
+    count,
+    filters,
+    identified: !!item.identified,
+    corrupted: !!item.corrupted,
+  };
 }
 export function loosen(filters: Filter[], broad: boolean) {
   return filters.map((f) => {

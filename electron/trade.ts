@@ -125,7 +125,7 @@ export class TradeClient {
     const ids = found.result.filter((id: unknown) => id != null).slice(0, 10);
     if (!validId(found.id) || !ids.every(validId))
       throw Error("Некорректный ответ Trade.");
-    const listings = ids.length
+    const fetched = ids.length
       ? (
           await this.request(
             "fetch",
@@ -134,7 +134,15 @@ export class TradeClient {
           )
         ).result
       : [];
-    const result = { id: found.id, listings, at: Date.now() };
+    const result: TradeResult = {
+      id: found.id,
+      total:
+        Number.isSafeInteger(found.total) && found.total >= 0
+          ? found.total
+          : undefined,
+      listings: fetched.filter((entry: unknown) => entry != null),
+      at: Date.now(),
+    };
     this.cache.set(key, result);
     return result;
   }

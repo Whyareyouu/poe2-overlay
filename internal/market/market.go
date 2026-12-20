@@ -26,12 +26,13 @@ type Quote struct {
 	CurrentQuantity  *float64
 }
 type Book struct {
-	League  string
-	Leagues []string
-	Rates   map[string]float64
-	Prices  map[string]float64
-	Updated int64
-	Stale   bool
+	League           string
+	Leagues          []string
+	Rates            map[string]float64
+	Prices           map[string]float64
+	UniqueCategories map[string]string `json:",omitempty"`
+	Updated          int64
+	Stale            bool
 }
 type Store struct {
 	db     *sql.DB
@@ -141,7 +142,11 @@ func (s *Store) fetch(ctx context.Context, selected string) (*Book, error) {
 	if err := s.get(ctx, "", &leagues); err != nil {
 		return nil, err
 	}
-	b := &Book{Rates: map[string]float64{}, Prices: map[string]float64{}}
+	b := &Book{
+		Rates:            map[string]float64{},
+		Prices:           map[string]float64{},
+		UniqueCategories: map[string]string{},
+	}
 	for _, l := range leagues {
 		b.Leagues = append(b.Leagues, l.Value)
 		if l.Value == selected || selected == "" && l.IsCurrent && !strings.HasPrefix(l.Value, "HC ") {
@@ -204,10 +209,18 @@ func (s *Store) fetch(ctx context.Context, selected string) (*Book, error) {
 								continue
 							}
 							delete(b.Prices, n)
+							delete(b.UniqueCategories, n)
 							ambiguous[n] = true
 							continue
 						}
 						b.Prices[n] = *item.CurrentPrice
+						if group.name == "Uniques" {
+							if previous, ok := b.UniqueCategories[n]; ok && previous != cat.ApiID {
+								b.UniqueCategories[n] = ""
+							} else {
+								b.UniqueCategories[n] = cat.ApiID
+							}
+						}
 					}
 				}
 				if i >= page.Pages {

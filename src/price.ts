@@ -3,6 +3,7 @@ export type Book = {
   Leagues: string[];
   Rates: Record<string, number>;
   Prices: Record<string, number>;
+  UniqueCategories?: Record<string, string>;
   Updated: number;
   Stale: boolean;
 };
@@ -62,9 +63,34 @@ export function age(b: Book) {
     })
   );
 }
-export function quote(b: Book | undefined, names: string[], count = 1) {
+function priceKey(b: Book, names: string[]) {
   for (const name of names) {
-    const q = b?.Prices[name];
-    if (typeof q === "number" && q > 0 && count > 0) return q * count;
+    const q = b.Prices[name];
+    if (typeof q === "number" && q > 0) return name;
   }
+}
+
+export function quote(b: Book | undefined, names: string[], count = 1) {
+  if (!b || count <= 0) return;
+  const key = priceKey(b, names);
+  if (key) return b.Prices[key] * count;
+}
+
+export function uniqueQuote(
+  book: Book | undefined,
+  item: import("./item").Parsed,
+) {
+  if (!book || !item.identified) return;
+  const key = priceKey(book, [item.name + " " + item.base, item.name]);
+  if (!key) return;
+  const category = book.UniqueCategories?.[key];
+  let label = "Базовая цена без учёта роллов";
+  if (category === "jewel") {
+    label = "Нижняя цена среди самоцветов с осквернением и без";
+  } else if (category) {
+    label = item.corrupted
+      ? "Нижняя цена неосквернённой версии"
+      : "Нижняя цена без учёта роллов";
+  }
+  return { label, value: book.Prices[key] * item.count };
 }

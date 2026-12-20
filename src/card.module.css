@@ -55,6 +55,7 @@
 }
 .card article {
   min-height: 160px;
+  flex-shrink: 10;
   display: flex;
   flex-direction: column;
   padding: 8px 10px 0;
@@ -236,6 +237,11 @@
   color: #c3b699;
   font-size: 12px;
 }
+.raw {
+  margin-left: 12px;
+  color: #e6d9bf;
+  font: 13px "Segoe UI";
+}
 .card footer {
   padding: 4px;
   gap: 4px;
@@ -265,7 +271,7 @@
 .offers {
   overflow: auto;
   max-height: min(212px, calc(26vh / var(--scale)));
-  flex-shrink: 0;
+  min-height: 68px;
   font-size: 13px;
   scrollbar-gutter: stable;
 }
@@ -273,7 +279,7 @@
 .head {
   display: grid;
   width: 100%;
-  grid-template-columns: 1.4fr 1fr 0.6fr 0.7fr 2fr 1fr;
+  grid-template-columns: 1.4fr 1.35fr 0.6fr 0.7fr 1.7fr 1fr;
   gap: 6px;
   text-align: left;
   padding: 6px 12px;
@@ -321,4 +327,7 @@
 }
 .mods strong {
   color: #e6d9bf;
+}
+.excluded {
+  color: #e9af76;
 }

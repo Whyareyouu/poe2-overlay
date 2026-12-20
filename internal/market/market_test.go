@@ -42,9 +42,14 @@ func TestBook(t *testing.T) {
 	if _, ok := b.Prices["Missing"]; ok {
 		t.Fatal("missing price")
 	}
+	cached := s.Cached("Temp")
+	if cached.UniqueCategories["Hat"] != "u" || cached.UniqueCategories["Hat Mask"] != "u" || cached.UniqueCategories["Orb"] != "" {
+		t.Fatal("unexpected unique categories", cached.UniqueCategories)
+	}
 	if s.Cached("Other") != nil {
 		t.Fatal("leaked league")
 	}
+	b.UniqueCategories = nil // Cache saved before categories were included.
 	b.Updated = time.Now().Add(-time.Hour).Unix()
 	if e := s.save("book/Temp", b); e != nil {
 		t.Fatal(e)
