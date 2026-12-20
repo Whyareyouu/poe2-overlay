@@ -618,7 +618,10 @@ Item Level: 81
     w.setContentSize(635, 1000);
     const choose = (value) =>
       run(`document.querySelector("footer input[value=${value}]").click()`);
-    await choose("item");
+    assert.equal(
+      await run('document.querySelectorAll("footer input").length'),
+      2,
+    );
     assert.deepEqual(
       await run(`[...document.querySelectorAll('[data-kind=stat]')]
         .filter(row => row.textContent.includes("increased Energy Shield"))
@@ -637,7 +640,7 @@ Item Level: 81
         `!!document.querySelector('input[aria-label="Σ 46 to Spirit min"]')`,
       ),
     );
-    await toggle("58% total Elemental Resistance");
+
     await toggle("6 total to Attributes");
     await choose("broad");
     assert.deepEqual(
@@ -723,7 +726,9 @@ Item Level: 81
       ),
     );
     await capture("invalid");
-    await run('document.querySelector("footer input[value=key]").focus()');
+    await run(
+      '[...document.querySelectorAll("article input:not(:disabled)")].at(-1).focus()',
+    );
     await keyboard.sendCommand("Input.dispatchKeyEvent", {
       type: "keyDown",
       key: "Tab",

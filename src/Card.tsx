@@ -376,7 +376,7 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
   const [rows, set] = useState(() =>
     auto ? similar(item.filters, broad) : item.filters,
   );
-  const [preset, setPreset] = useState(auto ? "key" : "item");
+  const [custom, setCustom] = useState(false);
   const [showTotals, setShowTotals] = useState(true);
   const firstTotal = rows.findIndex((f) => f.tag === "pseudo");
   const combined = rows.filter((f) => f.tag === "pseudo");
@@ -417,7 +417,7 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
           if (!next.offers.some((o) => o.matched === next.targetCount)) return;
         }
         set(fallback);
-        setPreset("custom");
+        setCustom(true);
         receive(expanded);
       } catch (e) {
         if (active) warn((e as Error).message.replace(/^.*Error: /, ""));
@@ -448,7 +448,7 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
         f={f}
         dropped={i === dropped}
         change={(patch) => {
-          setPreset("custom");
+          setCustom(true);
           changeRows(editFilter(rows, i, patch));
         }}
       />
@@ -481,8 +481,7 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
         <GripVertical size={18} aria-label="Перетащите окно за заголовок" />
         <span>
           Wraeclast Lens <i> / </i> {league || "PoE 2"}
-          {preset === "custom" &&
-            (dropped >= 0 ? " · Поиск расширен" : " · Свой выбор")}
+          {custom && (dropped >= 0 ? " · Поиск расширен" : " · Свой выбор")}
         </span>
         <button aria-label="Настройки" onClick={window.lens.settings}>
           <Settings size={17} />
@@ -541,40 +540,6 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
       )}
       {error && <div role="alert">{error}</div>}
       <footer>
-        {auto && (
-          <div
-            className={s.presets}
-            role="radiogroup"
-            aria-label="Набор фильтров"
-          >
-            {["key", "item"].map((next) => (
-              <label
-                key={next}
-                title={
-                  next === "key"
-                    ? "Ключевые свойства"
-                    : "Полный набор с точной базой"
-                }
-              >
-                <input
-                  type="radio"
-                  name="preset"
-                  value={next}
-                  checked={preset === next}
-                  onChange={() => {
-                    setPreset(next);
-                    changeRows(
-                      next === "key"
-                        ? similar(item.filters, broad)
-                        : loosen(item.filters, broad),
-                    );
-                  }}
-                />
-                <span>{next === "key" ? "Ключевые" : "Все"}</span>
-              </label>
-            ))}
-          </div>
-        )}
         {item.filters.some((f) => f.min != null || f.max != null) && (
           <div className={s.modes} role="radiogroup" aria-label="Допуск поиска">
             {[false, true].map((next) => (
