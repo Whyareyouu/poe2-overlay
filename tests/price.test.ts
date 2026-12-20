@@ -1,6 +1,6 @@
 import { test, expect } from "vitest";
-import { type Book, money, quote, uniqueQuote } from "../src/price";
-import { parse } from "../src/item";
+import { type Book, itemQuote, money, quote, uniqueQuote } from "../src/price";
+import { parse, tradeQuery } from "../src/item";
 import { example } from "../electron/config";
 const b: Book = {
   League: "Demo",
@@ -17,6 +17,27 @@ test("currency boundaries, stacks and missing prices", () => {
   expect(money(300, "Chaos", b)).toBe("20 c");
   expect(money(quote(b, ["Missing"]), "Auto", b)).toBe("?");
   expect(money(1, "Divine")).toBe("?");
+});
+test("Scout and Trade use the uncut gem level, not its item level or a different variant", () => {
+  const gem = parse(`Item Class: Uncut Skill Gems
+Rarity: Currency
+Uncut Skill Gem
+--------
+Level: 20
+--------
+Item Level: 82`);
+  const prices = { "Uncut Skill Gem": 1, "Uncut Skill Gem (Level 19)": 5 };
+  expect(itemQuote({ ...b, Prices: prices }, gem)).toBeUndefined();
+  expect(
+    itemQuote(
+      { ...b, Prices: { ...prices, "Uncut Skill Gem (Level 20)": 80 } },
+      gem,
+    ),
+  ).toBe(80);
+  expect(tradeQuery(gem.filters).query.filters).toMatchObject({
+    misc_filters: { filters: { gem_level: { min: 20, max: 20 } } },
+  });
+  expect(gem.filters.some((f) => f.id === "lvl")).toBe(false);
 });
 test("unique price labels follow the quoted key and original corruption, including legacy caches", () => {
   const wand = parse(example);

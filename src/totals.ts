@@ -15,6 +15,7 @@ export function partsFor(template: string): string[] | undefined {
   if (template === "# to all attributes") return attributes;
   if (template === "# to maximum life") return ["life"];
   if (template === "# to maximum mana") return ["mana"];
+  if (template === "#% increased movement speed") return ["movement"];
   const res = template.match(/^#% to (.+) resistances?$/);
   if (res) {
     const parts = res[1].split(" and ");
@@ -49,19 +50,24 @@ export function totals(mods: Filter[]): Filter[] {
       tag: "pseudo",
       id: "sum:" + variant,
       sumIds,
+      template: sources[0].template,
       parts: sources[0].parts,
       min,
       tiers: tiersFor(sources),
+      roll: sources.length === 1 ? sources[0].roll : undefined,
       label: "Σ " + variant.replace("#", String(min)),
       enabled: true,
     });
   }
   function total(key: string, parts: string[]) {
-    const id = "pseudo.pseudo_total_" + key;
+    const id =
+      key === "movement"
+        ? "pseudo.pseudo_increased_movement_speed"
+        : "pseudo.pseudo_total_" + key;
     const template = pseudo.get(id);
     const min = parts.reduce((sum, part) => sum + (sums.get(part) ?? 0), 0);
     if (!template || !min) return;
-    const label = template.replace("+#", String(min));
+    const label = template.replace(/\+?#/, String(min));
     result.push({
       group: "stat",
       tag: "pseudo",
@@ -83,6 +89,7 @@ export function totals(mods: Filter[]): Filter[] {
     total("resistance", resistances);
   total("life", ["life"]);
   total("mana", ["mana"]);
+  total("movement", ["movement"]);
   return result;
 }
 
@@ -129,6 +136,11 @@ export function modCounts(
 }
 
 export function overlaps(a: Filter, b: Filter) {
+  if (
+    (a.id === "category" && b.id === "type") ||
+    (a.id === "type" && b.id === "category")
+  )
+    return true;
   return (
     (a.tag === "pseudo" || b.tag === "pseudo") &&
     !!a.parts?.some((part) => b.parts?.includes(part))

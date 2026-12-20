@@ -1,13 +1,14 @@
 import {
-  loosen,
   mergeAffixes,
   modifier,
   plainText,
+  weaponDps,
   type Filter,
   type Parsed,
 } from "./item";
 import type { Book } from "./price";
-import { overlaps, totals } from "./totals";
+import { totals } from "./totals";
+export { similar, wider } from "./search";
 
 type Mod =
   string | { description: string; hash?: string; mods?: { tier?: string }[] };
@@ -45,62 +46,6 @@ export type TradeResult = {
 };
 
 const mainStats = ["dps", "es", "ar", "ev", "block", "spirit"];
-// Exact copies of six-affix rares are uncommon. Keep the base, rarity,
-// corruption and up to three numeric filters, preferring total defences/DPS.
-export function similar(filters: Filter[], broad = true) {
-  const relevant = filters.filter((f) => f.enabled && f.min && f.min > 0);
-  const primary = relevant
-    .filter((f) => mainStats.includes(f.id))
-    .sort((a, b) => b.min! - a.min!)
-    .slice(0, 2);
-  const extra = relevant.filter(
-    (f) =>
-      f.group === "stat" &&
-      f.tag !== "rune" &&
-      f.tag !== "implicit" &&
-      !(
-        primary.length &&
-        /increased (Armour|Evasion|Energy Shield|Physical Damage)|maximum Energy Shield/i.test(
-          f.label,
-        )
-      ),
-  );
-  // Two different elemental rolls can be matched by any combination
-  // of elements on another item. Keep single rolls specific by default.
-  const elemental = filters.find(
-    (f) => f.id === "pseudo.pseudo_total_elemental_resistance",
-  );
-  const combine =
-    elemental &&
-    (elemental.min ?? 0) > 0 &&
-    filters.filter((f) => f.tag !== "pseudo" && overlaps(f, elemental)).length >
-      1;
-  const selected = new Set(primary);
-  for (const f of extra) {
-    if (f.sumIds && selected.size < 3) selected.add(f);
-  }
-  if (combine && selected.size < 3) selected.add(elemental);
-  for (const f of extra) {
-    if (selected.size === 3) break;
-    selected.add(combine && overlaps(f, elemental) ? elemental : f);
-  }
-  return loosen(filters, broad).map((f, i) => {
-    if (f.group === "stat" || f.group === "equipment_filters")
-      f.enabled = selected.has(filters[i]);
-    return f;
-  });
-}
-
-// Only relax an automatic search. Keep at least one numeric characteristic.
-export function wider(filters: Filter[]) {
-  const active = filters.filter(
-    (f) => f.enabled && (f.group === "stat" || f.group === "equipment_filters"),
-  );
-  if (active.length < 2) return;
-  const drop = active.filter((f) => f.group === "stat").at(-1) ?? active.at(-1);
-  return filters.map((f) => (f === drop ? { ...f, enabled: false } : f));
-}
-
 const currencies: Record<string, string> = {
   vaal: "Vaal Orb",
   regal: "Regal Orb",
@@ -126,6 +71,7 @@ const propertyId: Record<string, string> = {
   Evasion: "ev",
   Spirit: "spirit",
   "Block Chance": "block",
+  "Block chance": "block",
   "Attacks per Second": "aps",
   "Critical Hit Chance": "crit",
   Quality: "quality",
@@ -133,6 +79,7 @@ const propertyId: Record<string, string> = {
 function stats(item: TradeItem) {
   const values = new Map<string, number>();
   const lines: string[] = [];
+  const damage: string[] = [];
   const tiers = new Map<number, string[]>();
   const modsForTotals: Filter[] = [];
   for (const id of [...mainStats, "edps", "pdps", "aps", "crit"]) {
@@ -142,12 +89,28 @@ function stats(item: TradeItem) {
   for (const p of Array.isArray(item.properties) ? item.properties : []) {
     if (typeof p?.name !== "string") continue;
     const name = plainText(p.name);
-    const raw = p.values?.[0]?.[0];
+    if (!Array.isArray(p.values)) continue;
+    const raw = p.values
+      .map((v) => v?.[0])
+      .filter(Boolean)
+      .join(", ");
     if (!raw) continue;
     const value = Number.parseFloat(raw);
     if (propertyId[name] && Number.isFinite(value))
       values.set(propertyId[name], value);
+    if (name.endsWith(" Damage") || name === "Attacks per Second")
+      damage.push(name + ": " + raw);
     lines.push(name + " · " + raw);
+  }
+  // Trade's extended DPS can include projected quality. Compare the actual
+  // ranges on both sides, falling back to extended for incomplete listings.
+  if (damage.length && values.has("aps")) {
+    const actual = weaponDps(damage.join("\n"));
+    if (
+      (!values.get("pdps") || actual.pdps) &&
+      (!values.get("edps") || actual.edps)
+    )
+      for (const [id, n] of Object.entries(actual)) if (n) values.set(id, n);
   }
   for (const tag of [
     "explicit",
@@ -202,6 +165,7 @@ export function compare(
   item: Parsed,
   rows: Filter[],
   book?: Book,
+  closest = false,
 ) {
   const targets = rows.flatMap((f, i) => {
     const n = item.filters[i].min;
@@ -213,8 +177,6 @@ export function compare(
       ? [{ filter: f, n }]
       : [];
   });
-  const prices: number[] = [];
-  const rawPrices: number[] = [];
   const combined = rows.filter((f) => f.enabled && f.sumIds);
   const offers = [];
   for (const entry of result.listings) {
@@ -243,10 +205,15 @@ export function compare(
       continue;
     const missing: string[] = [];
     let difference = 0;
+    let distance = 0;
     for (const { filter, n } of targets) {
       const other = valueFor(filter);
       if (other == null) missing.push(filter.label);
-      else difference += (other - n) / Math.abs(n);
+      else {
+        const change = (other - n) / Math.abs(n);
+        difference += change;
+        distance += Math.abs(change);
+      }
     }
     const delta =
       targets.length && !missing.length
@@ -258,15 +225,11 @@ export function compare(
     else if (!ex) excluded = "Нет курса для " + price.currency;
     else if (item.count !== 1)
       excluded = "Оценка доступна для единичных предметов";
-    else {
-      // Cap the effect of unusually large rolls. At -10% a 20 ex ask implies ~27 ex.
-      const factor = Math.min(1.5, Math.max(0.65, (1 - (delta ?? 0)) ** 3));
-      rawPrices.push(ex);
-      prices.push(ex * factor);
-    }
     offers.push({
       price,
       delta,
+      ex,
+      distance: targets.length ? distance / targets.length : 0,
       matched: targets.length - missing.length,
       excluded,
       lines,
@@ -280,6 +243,32 @@ export function compare(
       indexed: entry.listing.indexed,
       name: [entry.item.name, entry.item.typeLine].filter(Boolean).join(" "),
     });
+  }
+  if (closest && targets.length) {
+    // Signed differences cancel each other. Use absolute differences for
+    // similarity and retain price order for ties and manual searches.
+    offers.sort(
+      (a, b) =>
+        Number(!!a.excluded) - Number(!!b.excluded) ||
+        b.matched - a.matched ||
+        a.distance - b.distance,
+    );
+    const fifth = offers[4];
+    if (fifth && !fifth.excluded) {
+      const limit = Math.max(0.1, fifth.distance);
+      for (const offer of offers)
+        if (!offer.excluded && offer.distance > limit + Number.EPSILON)
+          offer.excluded = "Есть пять более близких аналогов";
+    }
+  }
+  const prices: number[] = [];
+  const rawPrices: number[] = [];
+  for (const { excluded, ex, delta } of offers) {
+    if (excluded || !ex) continue;
+    // Cap the effect of unusually large rolls. At -10% a 20 ex ask implies ~27 ex.
+    const factor = Math.min(1.5, Math.max(0.65, (1 - (delta ?? 0)) ** 3));
+    rawPrices.push(ex);
+    prices.push(ex * factor);
   }
   prices.sort((a, b) => a - b);
   rawPrices.sort((a, b) => a - b);

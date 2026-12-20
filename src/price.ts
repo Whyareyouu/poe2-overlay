@@ -76,6 +76,16 @@ export function quote(b: Book | undefined, names: string[], count = 1) {
   if (key) return b.Prices[key] * count;
 }
 
+export function itemQuote(
+  book: Book | undefined,
+  item: import("./item").Parsed,
+) {
+  const level = item.filters.find((f) => f.id === "gem_level")?.min;
+  if (level && item.base.startsWith("Uncut "))
+    return quote(book, [item.base + " (Level " + level + ")"], item.count);
+  return quote(book, [item.name, item.base], item.count);
+}
+
 export function uniqueQuote(
   book: Book | undefined,
   item: import("./item").Parsed,

@@ -27,7 +27,7 @@ test.runIf(process.env.TRADE_LIVE === "1")(
     expect(offers.some((o) => o.tiers.size > 0)).toBe(true);
     console.log(offers.length, "matching amulets");
   },
-  20000,
+  30000,
 );
 
 test("advanced headers apply to all lines of an affix and stop at the next block", () => {

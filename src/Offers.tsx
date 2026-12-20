@@ -19,7 +19,8 @@ function elapsed(indexed?: string) {
 export function Offers({
   offers,
   targetCount,
-}: Pick<Comparison, "offers" | "targetCount">) {
+  closest,
+}: Pick<Comparison, "offers" | "targetCount"> & { closest?: boolean }) {
   const [open, select] = useState(-1);
   if (!offers.length)
     return (
@@ -31,8 +32,14 @@ export function Offers({
     <section className={s.offers} aria-label="Объявления PoE2 Trade">
       <div className={s.head}>
         <span>Цена · {offers.length}</span>
-        <span title="Число сопоставленных характеристик и среднее отклонение от вашей вещи">
-          Сравнено
+        <span
+          title={
+            closest && targetCount
+              ? "Сначала ближайшие по среднему абсолютному отклонению. В строке показано среднее отклонение со знаком."
+              : "Число сопоставленных характеристик и среднее отклонение от вашей вещи"
+          }
+        >
+          {closest && targetCount ? "Ближайшие" : "Сравнено"}
         </span>
         <span>iLvl</span>
         <span>Кач.</span>

@@ -27,7 +27,7 @@ import {
 import { Offers } from "./Offers";
 import { Tiers } from "./Tiers";
 import { editFilter } from "./totals";
-import { age, money, quote, uniqueQuote } from "./price";
+import { age, itemQuote, money, uniqueQuote } from "./price";
 import type { Panel } from "./model";
 import s from "./card.module.css";
 const colors: Record<string, string> = {
@@ -108,9 +108,16 @@ function Row({
   const toggle = () => change({ enabled: !f.enabled });
   if (f.option !== undefined)
     return (
-      <button title={f.label} aria-pressed={f.enabled} onClick={toggle}>
+      <button
+        title={
+          f.id === "category" ? "Сравнить разные базы одного класса" : f.label
+        }
+        aria-pressed={f.enabled}
+        onClick={toggle}
+      >
         <small aria-hidden="true">{f.enabled ? "◆" : "◇"}</small>
         {f.id === "name" ? "Имя" : f.id === "type" ? "База" : f.label}
+        {dropped && <span className={s.roll}>Снят при расширении</span>}
       </button>
     );
   return (
@@ -202,7 +209,7 @@ function Valuation({
       ? estimate?.Value
       : item.rarity === "Unique"
         ? unique?.value
-        : quote(book, [item.name, item.base], item.count);
+        : itemQuote(book, item);
   const fmt = (n: number) =>
     money(n, book ? settings.currency : "Exalted", book);
   const sample = comparison && (
@@ -288,7 +295,11 @@ function Valuation({
   );
 }
 function Details({ item, p }: { item: Parsed; p: Panel }) {
-  const auto = ["Rare", "Magic", "Unique", "Normal"].includes(item.rarity);
+  const auto =
+    ["Rare", "Magic", "Unique", "Normal"].includes(item.rarity) ||
+    (item.rarity === "Gem" &&
+      !item.base.startsWith("Uncut ") &&
+      item.filters.some((f) => f.id === "gem_level"));
   const [rows, set] = useState(() =>
     auto ? similar(item.filters) : item.filters,
   );
@@ -316,15 +327,26 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
       window.lens.listings(p.revision!, league, tradeQuery(filters));
     async function run({ filters, automatic }: NonNullable<typeof submitted>) {
       try {
-        let data = await search(filters);
-        const fallback =
-          active && automatic && !data.listings.length && wider(filters);
-        if (fallback) {
-          set(fallback);
-          setPreset("custom");
-          data = await search(fallback);
+        const data = await search(filters);
+        if (!active) return;
+        if (!automatic) return receive(data);
+        // A non-empty Trade page can still fail local sum checks. Currency
+        // rates arriving late must never trigger another Trade request.
+        const first = compare(data, item, filters);
+        if (first.offers.some((o) => o.matched === first.targetCount))
+          return receive(data);
+        const fallback = wider(filters);
+        if (!fallback) return receive(data);
+        if (first.offers.length) receive(data);
+        const expanded = await search(fallback);
+        if (!active) return;
+        if (first.offers.length) {
+          const next = compare(expanded, item, fallback);
+          if (!next.offers.some((o) => o.matched === next.targetCount)) return;
         }
-        if (active) receive(data);
+        set(fallback);
+        setPreset("custom");
+        receive(expanded);
       } catch (e) {
         if (active) warn((e as Error).message.replace(/^.*Error: /, ""));
       } finally {
@@ -343,7 +365,8 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
     receive(undefined);
     warn("");
   }
-  const comparison = result && compare(result, item, rows, p.book);
+  const comparison =
+    result && compare(result, item, rows, p.book, submitted?.automatic);
   function row(f: Filter, i: number) {
     if (f.tag === "pseudo" && !showTotals && !f.enabled && i !== dropped)
       return null;
@@ -438,6 +461,7 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
           key={result?.at}
           offers={comparison.offers}
           targetCount={comparison.targetCount}
+          closest={submitted?.automatic}
         />
       )}
       {error && <div role="alert">{error}</div>}
@@ -445,7 +469,7 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
         {auto && (
           <select
             aria-label="Набор фильтров"
-            title="Ключевые свойства — до трёх характеристик. Полный набор включает также остальные распознанные модификаторы с однозначным фильтром."
+            title="Ключевые свойства учитывают класс, тир и роллы. Для редких предметов с несколькими характеристиками сравниваются разные базы одного класса. Полный набор возвращает точную базу."
             value={preset}
             onChange={(e) => {
               const next = e.target.value;

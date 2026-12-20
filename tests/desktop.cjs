@@ -101,9 +101,28 @@ app
           finishRequest = () =>
             resolve({ id: "empty", at: Date.now(), listings: [] });
         });
-      if (body.query.type === "Vile Robe") {
+      if (
+        body.query.type === "Vile Robe" ||
+        body.query.filters.type_filters?.filters.category?.option ===
+          "armour.chest"
+      ) {
         robes++;
         const strict = token === 3 && body.query.stats[0].filters.length === 2;
+        if (token === 7 && body.query.stats[0].filters.length === 2) {
+          return {
+            id: "partial",
+            at: Date.now(),
+            listings: [
+              {
+                item: {
+                  extended: { es: 600 },
+                  explicitMods: ["+90 to maximum Life"],
+                },
+                listing: { price: { amount: 1, currency: "exalted" } },
+              },
+            ],
+          };
+        }
         return {
           id: "robe",
           at: Date.now(),
@@ -122,7 +141,7 @@ app
                     },
                   ],
                   explicitMods:
-                    token !== 3
+                    token !== 3 && token !== 7
                       ? [
                           "+46 to Spirit",
                           "+30% to Fire Resistance",
@@ -339,7 +358,7 @@ app
         );
         await checkDismiss("section [aria-expanded]");
         await w.webContents.executeJavaScript(
-          "document.querySelector('section [aria-expanded]').click()",
+          "[...document.querySelectorAll('section [aria-expanded]')].find(b => b.textContent.includes('Example#0000')).click()",
         );
         await new Promise((resolve) => setTimeout(resolve, 80));
         assert.equal(
@@ -434,7 +453,7 @@ app
       }
     }
     w.setContentSize(635, 820);
-    w.webContents.send("panel", {
+    const robe = {
       settings: { ...settings, currency: "Exalted" },
       mode: "item",
       book,
@@ -452,7 +471,8 @@ Item Level: 81
 +100 to maximum Life
 +30% to Fire Resistance
 +25 to Intelligence`,
-    });
+    };
+    w.webContents.send("panel", robe);
     await new Promise((resolve) => setTimeout(resolve, 300));
     const robeText = await w.webContents.executeJavaScript(
       "document.body.innerText",
@@ -468,6 +488,18 @@ Item Level: 81
       robeText,
     );
     await capture("rare");
+    // A non-empty page with no comparable items gets one automatic retry.
+    // The user's subsequent manual search must keep the requested filters.
+    w.webContents.send("panel", { ...robe, revision: 7 });
+    await run("true");
+    assert.equal(robes, 4);
+    assert.ok(
+      await run('document.body.innerText.includes("Снят при расширении")'),
+    );
+    await toggle("30% total Elemental Resistance");
+    await run("document.querySelector('footer button').click()");
+    assert.equal(robes, 5);
+    assert.ok(await run('document.body.innerText.includes("В расчёте 0")'));
     const shroud = {
       settings,
       mode: "item",
@@ -531,6 +563,15 @@ Item Level: 81
     await new Promise((resolve) => setTimeout(resolve, 250));
     await capture("short");
     assert.ok(await allVisible(), "Vile Robe should still fit at 740px");
+    const optionActive = (name) =>
+      run(
+        `[...document.querySelectorAll("article button")].find(b => b.textContent.includes("${name}")).ariaPressed`,
+      );
+    assert.equal(await optionActive("Класс"), "true");
+    assert.equal(await optionActive("База"), "false");
+    await toggle("База");
+    assert.equal(await optionActive("База"), "true");
+    assert.equal(await optionActive("Класс"), "false");
     w.setContentSize(635, 1000);
     const tolerance = () =>
       run('document.querySelector("footer input").click()');

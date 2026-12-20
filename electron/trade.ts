@@ -18,7 +18,7 @@ export class TradeClient {
   private async request(
     kind: "search" | "fetch",
     path: string,
-    signal: AbortSignal,
+    cancelled: AbortSignal,
     body?: string,
   ) {
     const wait = () =>
@@ -44,6 +44,8 @@ export class TradeClient {
       }
       this.recent.push(now);
     }
+    // A slow search must not consume the timeout for fetching its listings.
+    const signal = AbortSignal.any([cancelled, AbortSignal.timeout(12000)]);
     const res = await fetch(api + kind + "/" + path, {
       method: body ? "POST" : "GET",
       headers: {
@@ -56,6 +58,8 @@ export class TradeClient {
       redirect: "manual",
       credentials: "omit",
     }).catch(() => {
+      if (signal.reason?.name === "TimeoutError")
+        throw Error("Trade не ответил вовремя. Повторите поиск.");
       throw Error("Нет связи с Trade. Попробуйте позже.");
     });
     const h = res.headers;
@@ -112,10 +116,7 @@ export class TradeClient {
     const cached = this.cache.get(key);
     if (cached) return cached;
     this.active = new AbortController();
-    const signal = AbortSignal.any([
-      this.active.signal,
-      AbortSignal.timeout(12000),
-    ]);
+    const signal = this.active.signal;
     const found = await this.request(
       "search",
       "poe2/" + encodeURIComponent(league),

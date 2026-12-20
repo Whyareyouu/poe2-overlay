@@ -178,7 +178,8 @@ func (s *Store) fetch(ctx context.Context, selected string) (*Book, error) {
 	if err := s.get(ctx, path+"/Items/Categories", &cats); err != nil {
 		return nil, err
 	}
-	if len(cats.CurrencyCategories) == 0 || len(cats.UniqueCategories) == 0 {
+	// Scout can publish currency prices without a unique market (e.g. Standard).
+	if len(cats.CurrencyCategories) == 0 && len(cats.UniqueCategories) == 0 {
 		return nil, errors.New("пустой справочник Scout")
 	}
 	ambiguous := map[string]bool{}

@@ -57,6 +57,32 @@ test("HTML challenge is reported without a redirect", async () => {
   );
   expect(fetch).toHaveBeenCalledOnce();
 });
+test("each phase has a separate deadline but cancelling the search aborts both", async () => {
+  const searchTimer = new AbortController();
+  const fetchTimer = new AbortController();
+  const timeout = vi
+    .spyOn(AbortSignal, "timeout")
+    .mockReturnValueOnce(searchTimer.signal)
+    .mockReturnValueOnce(fetchTimer.signal);
+  const client = new TradeClient();
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ id: "search", result: ["one"] }))
+    .mockImplementationOnce(async (_, { signal }) => {
+      searchTimer.abort();
+      expect(signal.aborted).toBe(false);
+      client.cancel();
+      expect(signal.aborted).toBe(true);
+      return Response.json({ result: [] });
+    });
+  vi.stubGlobal("fetch", fetch);
+  try {
+    await client.search("Standard", query);
+    expect(timeout).toHaveBeenCalledTimes(2);
+  } finally {
+    timeout.mockRestore();
+  }
+});
 test("Retry-After blocks repeated searches", async () => {
   const fetch = vi
     .fn()

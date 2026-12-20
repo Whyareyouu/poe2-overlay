@@ -15,12 +15,14 @@ func TestBook(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch strings.TrimPrefix(r.URL.Path, "/api") {
 		case "":
-			fmt.Fprint(w, `[{"Value":"HC Temp","IsCurrent":true},{"Value":"Temp","IsCurrent":true}]`)
-		case "/Temp/ReferenceCurrencies":
+			fmt.Fprint(w, `[{"Value":"HC Temp","IsCurrent":true},{"Value":"Temp","IsCurrent":true},{"Value":"Standard"}]`)
+		case "/Temp/ReferenceCurrencies", "/Standard/ReferenceCurrencies":
 			fmt.Fprint(w, `[{"ApiId":"exalted","RelativePrice":1},{"ApiId":"divine","RelativePrice":300},{"ApiId":"chaos","RelativePrice":15}]`)
 		case "/Temp/Items/Categories":
 			fmt.Fprint(w, `{"CurrencyCategories":[{"ApiId":"a"}],"UniqueCategories":[{"ApiId":"u"}]}`)
-		case "/Temp/Currencies/ByCategory":
+		case "/Standard/Items/Categories":
+			fmt.Fprint(w, `{"CurrencyCategories":[{"ApiId":"a"}],"UniqueCategories":[]}`)
+		case "/Temp/Currencies/ByCategory", "/Standard/Currencies/ByCategory":
 			fmt.Fprint(w, `{"Items":[{"Text":"Orb","CurrentPrice":0.5},{"Text":"Missing"}],"Pages":1}`)
 		case "/Temp/Uniques/ByCategory":
 			fmt.Fprint(w, `{"Items":[{"Name":"Hat","Text":"Hat Mask","CurrentPrice":20}],"Pages":1}`)
@@ -48,6 +50,10 @@ func TestBook(t *testing.T) {
 	}
 	if s.Cached("Other") != nil {
 		t.Fatal("leaked league")
+	}
+	standard, err := s.Refresh(t.Context(), "Standard")
+	if err != nil || standard.Prices["Orb"] != .5 || standard.Rates["divine"] != 300 || standard.Prices["Hat"] != 0 {
+		t.Fatal("currency-only market", standard, err)
 	}
 	b.UniqueCategories = nil // Cache saved before categories were included.
 	b.Updated = time.Now().Add(-time.Hour).Unix()
@@ -78,5 +84,13 @@ func TestLive(t *testing.T) {
 	t.Log(b.League, len(b.Prices), b.Rates, b.Prices["Headhunter"], b.Prices["Celestial Alloy"])
 	if b.Prices["Headhunter"] == 0 || b.Prices["Divine Orb"] == 0 {
 		t.Fatal("prices missing")
+	}
+	standard, err := s.Refresh(ctx, "Standard")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Log(standard.League, len(standard.Prices), standard.Rates)
+	if standard.League != "Standard" || standard.Prices["Divine Orb"] == 0 {
+		t.Fatal("missing Standard rates")
 	}
 }

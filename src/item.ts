@@ -1,4 +1,8 @@
-import { PoE2ItemParser, type ItemDamageRange } from "poe-item-parser";
+import {
+  PoE2ItemParser,
+  type Item,
+  type ItemDamageRange,
+} from "poe-item-parser";
 import bases from "../data/bases.json";
 import stats from "../data/trade-stats.json";
 import { isAffix, modCounts, partsFor, totals } from "./totals";
@@ -19,6 +23,7 @@ export type Filter = {
   variant?: string;
   sumIds?: string[];
   affixKey?: string;
+  template?: string;
 };
 export type Parsed = {
   name: string;
@@ -29,6 +34,41 @@ export type Parsed = {
   identified: boolean;
   corrupted: boolean;
 };
+// Specific Trade categories only. A generic weapon/armour category would
+// compare different equipment slots when the base is relaxed.
+const categories = new Map(
+  Object.entries({
+    "Body Armours": "armour.chest",
+    Boots: "armour.boots",
+    Gloves: "armour.gloves",
+    Helmets: "armour.helmet",
+    Shields: "armour.shield",
+    Bucklers: "armour.buckler",
+    Foci: "armour.focus",
+    Quivers: "armour.quiver",
+    Rings: "accessory.ring",
+    Amulets: "accessory.amulet",
+    Belts: "accessory.belt",
+    Bows: "weapon.bow",
+    Crossbows: "weapon.crossbow",
+    Wands: "weapon.wand",
+    Sceptres: "weapon.sceptre",
+    Staves: "weapon.staff",
+    Quarterstaves: "weapon.warstaff",
+    Spears: "weapon.spear",
+    Talismans: "weapon.talisman",
+    "One Hand Maces": "weapon.onemace",
+    "Two Hand Maces": "weapon.twomace",
+    "One Hand Axes": "weapon.oneaxe",
+    "Two Hand Axes": "weapon.twoaxe",
+    "One Hand Swords": "weapon.onesword",
+    "Two Hand Swords": "weapon.twosword",
+    Daggers: "weapon.dagger",
+    Claws: "weapon.claw",
+    Flails: "weapon.flail",
+    Traps: "weapon.trap",
+  }),
+);
 const byText = new Map<string, string[]>();
 const variants = new Map<string, string>();
 const key = (s: string) =>
@@ -64,7 +104,10 @@ export function modifier(line: string, tag: string): Filter {
     /\([+-]?\d+(?:\.\d+)?-[+-]?\d+(?:\.\d+)?\)/g,
     "",
   );
-  let label = withoutSource(stripped);
+  let label = withoutSource(stripped).replace(
+    /^Bow Attacks fire an additional Arrow$/i,
+    "Bow Attacks fire 1 additional Arrows",
+  );
   const neg = /^(Lose |.*\breduced )/i.test(label);
   if (neg)
     label = label
@@ -107,6 +150,7 @@ export function modifier(line: string, tag: string): Filter {
     alternatives: ids,
     group: "stat",
     tag,
+    template,
     affixKey,
     variant,
     parts: partsFor(template) ?? (variant ? [variant] : undefined),
@@ -170,6 +214,26 @@ const mean = (ranges?: ItemDamageRange[]) =>
     (s, r) => s + (r.min + (Number.isFinite(r.max) ? r.max! : r.min)) / 2,
     0,
   ) ?? 0;
+export function weaponDps(
+  input: string,
+  item: Item = new PoE2ItemParser(input).getItem(),
+) {
+  const aps = item.attacksPerSecond ?? 0;
+  const phys = mean(item.physicalDamage) * aps;
+  const ele =
+    (item.elementalDamage
+      ? mean(item.elementalDamage)
+      : mean(item.fireDamage) +
+        mean(item.coldDamage) +
+        mean(item.lightningDamage)) * aps;
+  const chaos = input.match(/^Chaos Damage: (\d+)-(\d+)/m);
+  const total = phys + ele + (chaos ? ((+chaos[1] + +chaos[2]) * aps) / 2 : 0);
+  return {
+    dps: Math.floor(total),
+    pdps: Math.floor(phys),
+    edps: Math.floor(ele),
+  };
+}
 export function plainText(text: string) {
   return text
     .replace(/\r/g, "")
@@ -186,11 +250,20 @@ export function parse(text: string): Parsed {
     throw Error("Не удалось разобрать описание предмета");
   const name = names[0],
     rawBase = names.at(-1)!;
-  const base =
-    rarity === "Magic"
-      ? (bases.find((b) => (" " + rawBase + " ").includes(" " + b + " ")) ??
-        rawBase)
-      : rawBase;
+  let base = rawBase;
+  if (rarity === "Magic")
+    base =
+      bases.find((b) => (" " + rawBase + " ").includes(" " + b + " ")) ??
+      rawBase;
+  if (rarity === "Normal" && rawBase.startsWith("Superior ")) {
+    const plain = rawBase.slice("Superior ".length);
+    if (bases.includes(plain)) base = plain;
+  }
+  const uncut = /^Uncut (Skill|Spirit|Support) Gem$/.test(base);
+  const gemLevel =
+    uncut || rarity === "Gem"
+      ? Number(input.split("--------")[1]?.match(/^Level: (\d+)/m)?.[1])
+      : undefined;
   const count = Number(
     input.match(/^Stack Size: ([\d,]+)/m)?.[1]?.replaceAll(",", "") ?? 1,
   );
@@ -224,6 +297,15 @@ export function parse(text: string): Parsed {
   if (rarity === "Unique" && names.length > 1)
     option("identity", "name", name, name);
   option("identity", "type", base, base);
+  const category = categories.get(item.itemClass?.trim() ?? "");
+  if (category && rarity === "Rare" && item.identified)
+    option(
+      "type_filters",
+      "category",
+      "Класс · " + item.itemClass,
+      category,
+      false,
+    );
   if (["Normal", "Magic", "Rare", "Unique"].includes(rarity))
     option("type_filters", "rarity", rarity, rarity.toLowerCase());
   field(
@@ -233,12 +315,22 @@ export function parse(text: string): Parsed {
     item.itemLevel,
     rarity === "Normal",
   );
-  field("type_filters", "quality", "Quality", item.quality);
+  field("type_filters", "quality", "Quality", item.quality, rarity === "Gem");
+  if (gemLevel) {
+    filters.push({
+      group: "misc_filters",
+      id: "gem_level",
+      label: "Gem Level · " + gemLevel,
+      min: gemLevel,
+      max: gemLevel,
+      enabled: true,
+    });
+  }
   field(
     "req_filters",
     "lvl",
     "Requires Level",
-    item.requirements?.level ??
+    (gemLevel ? undefined : item.requirements?.level) ??
       Number(input.match(/Requires:?.*?Level (\d+)/)?.[1]),
     false,
     true,
@@ -257,21 +349,14 @@ export function parse(text: string): Parsed {
     true,
   );
   const eq = "equipment_filters";
-  if (item.sockets)
+  if (item.sockets && rarity === "Gem")
+    field("misc_filters", "gem_sockets", "Gem Sockets", item.sockets, true);
+  else if (item.sockets)
     field(eq, "rune_sockets", "Rune Sockets", item.sockets, true);
-  const aps = item.attacksPerSecond ?? 0;
-  const phys = mean(item.physicalDamage) * aps;
-  const ele =
-    (item.elementalDamage
-      ? mean(item.elementalDamage)
-      : mean(item.fireDamage) +
-        mean(item.coldDamage) +
-        mean(item.lightningDamage)) * aps;
-  const chaos = input.match(/^Chaos Damage: (\d+)-(\d+)/m);
-  const total = phys + ele + (chaos ? ((+chaos[1] + +chaos[2]) * aps) / 2 : 0);
-  if (total) field(eq, "dps", "Total DPS", Math.floor(total), true);
-  if (phys) field(eq, "pdps", "Physical DPS", Math.floor(phys));
-  if (ele) field(eq, "edps", "Elemental DPS", Math.floor(ele));
+  const { dps, pdps, edps } = weaponDps(input, item);
+  if (dps) field(eq, "dps", "Total DPS", dps, true);
+  if (pdps) field(eq, "pdps", "Physical DPS", pdps);
+  if (edps) field(eq, "edps", "Elemental DPS", edps);
   field(eq, "aps", "Attacks per Second", item.attacksPerSecond);
   field(
     eq,
@@ -284,10 +369,14 @@ export function parse(text: string): Parsed {
     ["es", "Energy Shield", item.stats.energyShield],
     ["ev", "Evasion", item.stats.evasionRating],
     ["spirit", "Spirit", item.stats.spirit],
-    ["block", "Block", item.blockChance],
+    [
+      "block",
+      "Block",
+      item.blockChance ?? Number(input.match(/^Block Chance: (\d+)%/m)?.[1]),
+    ],
   ] as const)
     field(eq, id, label, v, true);
-  if (item.identified) {
+  if (item.identified && rarity !== "Gem" && !uncut) {
     const known = new Set(item.affixes);
     let header: ReturnType<typeof modHeader> | undefined;
     const mods: Filter[] = [];
@@ -333,7 +422,7 @@ export function parse(text: string): Parsed {
       ...modCounts(mods, rarity, input),
     );
   }
-  if (["Rare", "Magic", "Unique", "Normal"].includes(rarity))
+  if (["Rare", "Magic", "Unique", "Normal", "Gem"].includes(rarity) && !uncut)
     option(
       "misc_filters",
       "corrupted",
@@ -342,6 +431,7 @@ export function parse(text: string): Parsed {
     );
   if (!item.identified)
     option("misc_filters", "identified", "Unidentified", "false");
+  if (item.mirrored) option("misc_filters", "mirrored", "Mirrored", "true");
   return {
     name,
     base,
@@ -357,6 +447,10 @@ export function loosen(filters: Filter[], broad: boolean) {
     if (
       !broad ||
       f.option ||
+      f.id === "ilvl" ||
+      f.id === "gem_level" ||
+      f.id === "gem_sockets" ||
+      /\bto Level of |^Bow Attacks fire /i.test(f.label) ||
       f.id === "rune_sockets" ||
       f.id === "map_tier" ||
       f.id.startsWith("pseudo.pseudo_number_of_")

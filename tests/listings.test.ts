@@ -52,23 +52,29 @@ function offer(amount: number, currency = "exalted", scale = 1): Listing {
 function evaluate(...listings: Listing[]) {
   return compare({ id: "test", listings, at: 1 }, robe, filters, book);
 }
-test("similar keeps the base, rarity and three broad numeric filters", () => {
+test("rare equipment with several characteristics matches the slot and total bonuses", () => {
   const { query } = tradeQuery(filters);
+  expect(query.type).toBeUndefined();
   expect(query).toMatchObject({
-    type: "Vile Robe",
     filters: {
       equipment_filters: { filters: { es: { min: 270 } } },
-      type_filters: { filters: { rarity: { option: "rare" } } },
+      type_filters: {
+        filters: {
+          rarity: { option: "rare" },
+          category: { option: "armour.chest" },
+        },
+      },
+      misc_filters: { filters: { corrupted: { option: "false" } } },
     },
   });
   expect(
     filters.filter((f) => f.enabled && f.group === "stat").map((f) => f.min),
-  ).toEqual([90, 63]);
+  ).toEqual([63, 90]);
   expect(query.stats).toMatchObject([
     {
       filters: [
-        { id: "explicit.stat_3299347043" },
         { id: "pseudo.pseudo_total_elemental_resistance", value: { min: 63 } },
+        { id: "pseudo.pseudo_total_life", value: { min: 90 } },
       ],
     },
   ]);
@@ -77,19 +83,37 @@ test("key properties can use the item's thresholds without changing selection", 
   const exact = similar(robe.filters, false);
   expect(exact.map((f) => f.enabled)).toEqual(filters.map((f) => f.enabled));
   expect(exact.filter((f) => f.enabled && f.min).map((f) => f.min)).toEqual([
-    300, 100, 70,
+    300, 70, 100,
   ]);
 });
-test("wider relaxes one mod but retains the base and at least one stat", () => {
+test("wider relaxes the lowest priority, retaining the class and at least one stat", () => {
   const next = wider(filters)!;
   expect(
     next.filter((f) => f.enabled && f.group === "stat").map((f) => f.min),
   ).toEqual([90]);
-  expect(tradeQuery(next).query.type).toBe("Vile Robe");
+  expect(next.find((f) => f.id === "category")?.enabled).toBe(true);
   expect(wider(wider(next)!)).toBeUndefined();
   expect(filters.filter((f) => f.enabled && f.group === "stat")).toHaveLength(
     2,
   );
+});
+test("automatic pricing prefers genuinely close items even if signed differences cancel", () => {
+  const far = offer(1);
+  far.item.explicitMods = ["+140 to maximum Life", "+42% to Cold Resistance"];
+  const matches = [10, 11, 12, 13, 14].map((n) => offer(n));
+  const result = {
+    id: "closest",
+    at: 1,
+    listings: [far, ...matches, offer(15, "exalted", 0.9)],
+  };
+  const auto = compare(result, robe, filters, book, true);
+  expect(auto.offers[0].price.amount).toBe(10);
+  expect(auto.offers.at(-1)?.delta).toBeCloseTo(0);
+  expect(auto.offers.at(-1)?.excluded).toContain("более близких");
+  expect(auto.estimate).toMatchObject({ count: 6, raw: 12.5 });
+  const manual = evaluate(...result.listings);
+  expect(manual.offers[0].price.amount).toBe(1);
+  expect(manual.estimate?.count).toBe(7);
 });
 test("uses original values, structured and string mods, actual defences, and bounded corrections", () => {
   const { offers, estimate } = evaluate(offer(20, "exalted", 0.9));
@@ -177,5 +201,5 @@ Item Level: 80
     expect(offers.length).toBeGreaterThan(0);
     expect(estimate?.value).toBeGreaterThan(0);
   },
-  20000,
+  30000,
 );
