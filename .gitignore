@@ -8,3 +8,7 @@ bin/
 *.sqlite*
 .env*
 *.traineddata
+
+# Локальная документация
+docs/
+/README.md
