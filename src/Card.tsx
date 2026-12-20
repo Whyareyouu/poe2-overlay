@@ -25,6 +25,7 @@ import {
   type Comparison,
 } from "./listings";
 import { Offers } from "./Offers";
+import { Price } from "./Currency";
 import { Tiers } from "./Tiers";
 import { editFilter } from "./totals";
 import { age, itemQuote, money, uniqueQuote } from "./price";
@@ -212,6 +213,7 @@ function Valuation({
         : itemQuote(book, item);
   const fmt = (n: number) =>
     money(n, book ? settings.currency : "Exalted", book);
+  const price = (n: number) => <Price price={fmt(n)} />;
   const sample = comparison && (
     <small>
       {comparison.total != null && `Найдено ${comparison.total} · `}
@@ -225,12 +227,7 @@ function Valuation({
     const reference = estimate
       ? "StashSage"
       : (unique?.label ?? "Базовая цена");
-    const details = [
-      market.low !== market.high && fmt(market.low) + " – " + fmt(market.high),
-      value != null && reference + " ≈ " + fmt(value),
-    ]
-      .filter(Boolean)
-      .join(" · ");
+    const range = market.low !== market.high;
     return (
       <section className={s.value} aria-live="polite">
         <div className={s.market}>
@@ -238,13 +235,32 @@ function Valuation({
           {market.adjusted
             ? "С поправкой на характеристики"
             : "Медиана предложений"}
-          <strong>≈ {adjusted}</strong>
-          {raw !== adjusted && (
-            <span className={s.raw}>Медиана без поправки {raw}</span>
+          <strong>
+            ≈ <Price price={adjusted} />
+          </strong>
+          {(raw?.amount !== adjusted?.amount ||
+            raw?.currency !== adjusted?.currency) && (
+            <span className={s.raw}>
+              Медиана без поправки <Price price={raw} />
+            </span>
           )}
         </div>
         {sample}
-        {details && <small>{details}</small>}
+        {(range || value != null) && (
+          <small>
+            {range && (
+              <>
+                {price(market.low)} – {price(market.high)}
+              </>
+            )}
+            {range && value != null && " · "}
+            {value != null && (
+              <>
+                {reference} ≈ {price(value)}
+              </>
+            )}
+          </small>
+        )}
       </section>
     );
   }
@@ -259,20 +275,23 @@ function Valuation({
             : "Стоимость предмета"}
       </div>
       <strong>
-        {value
-          ? "≈ " + fmt(value)
-          : p.estimating || loading
-            ? "Оценка…"
-            : modified
-              ? "Фильтры изменены"
-              : "Недостаточно данных"}
+        {value ? (
+          <>≈ {price(value)}</>
+        ) : p.estimating || loading ? (
+          "Оценка…"
+        ) : modified ? (
+          "Фильтры изменены"
+        ) : (
+          "Недостаточно данных"
+        )}
       </strong>
       {sample}
       {estimate ? (
         <small>
-          Диапазон модели {estimate.Low === 0 ? "0" : fmt(estimate.Low)} –{" "}
-          {estimate.High ? fmt(estimate.High) : "∞"} · Аналогов {estimate.Count}
-          {estimate.Median ? " · Медиана " + fmt(estimate.Median) : ""}
+          Диапазон модели {estimate.Low === 0 ? "0" : price(estimate.Low)} –{" "}
+          {estimate.High ? price(estimate.High) : "∞"} · Аналогов{" "}
+          {estimate.Count}
+          {estimate.Median ? <> · Медиана {price(estimate.Median)}</> : null}
         </small>
       ) : (
         <small>

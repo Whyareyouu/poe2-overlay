@@ -381,12 +381,12 @@
   z-index: 1;
   font-size: 12px;
 }
-.offers span {
+.offers :is(.head, .offer) > span {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.offers span:last-child {
+.offers :is(.head, .offer) > span:last-child {
   text-align: right;
   color: #bfaf93;
 }

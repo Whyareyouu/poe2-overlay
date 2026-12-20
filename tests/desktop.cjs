@@ -78,7 +78,7 @@ app
     }));
     const book = {
       League: "Standard",
-      Prices: { Cursecarver: 600 },
+      Prices: { Cursecarver: 600, "Chaos Orb": 12, "Exalted Orb": 1 },
       UniqueCategories: { Cursecarver: "wand" },
       Rates: { exalted: 1, chaos: 12, divine: 300 },
       Leagues: ["Standard"],
@@ -318,6 +318,10 @@ app
         await check('document.body.innerText.includes("Распознавание наград")');
         await click("Оценка");
         await check('document.body.innerText.includes("StashSage")');
+        await check(
+          "document.querySelectorAll('strong img[alt=\"Exalted Orb\"]').length===2",
+        );
+        await capture("rates");
         await click("Основные");
         await check(
           'document.querySelector("aside").scrollWidth<=document.querySelector("aside").clientWidth+1',
@@ -333,6 +337,14 @@ app
       );
       await capture(mode);
       if (mode === "item") {
+        assert.ok(
+          await w.webContents.executeJavaScript(`(async () => {
+          const value = document.querySelector('section strong img[alt="Divine Orb"]');
+          const offer = document.querySelector('section button img[alt="Exalted Orb"]');
+          await Promise.all([value.decode(), offer.decode()]);
+          return value.naturalWidth > 0 && offer.naturalWidth > 0;
+        })()`),
+        );
         assert.ok(await allVisible(), "Cursecarver with listings should fit");
         await checkDismiss("header");
         const settingsClick = once(ipcMain, "settings");
@@ -483,8 +495,11 @@ Item Level: 81
         'document.querySelector("footer select").selectedOptions[0].textContent === "Поиск расширен"',
       )) &&
         robeText.includes("Снят при расширении") &&
-        robeText.includes("≈ 25.9 ex") &&
-        robeText.includes("Медиана без поправки 20 ex"),
+        robeText.includes("≈ 25.9") &&
+        robeText.includes("Медиана без поправки 20") &&
+        (await run(
+          "document.querySelectorAll('section[aria-live] img[alt=\"Exalted Orb\"]').length === 4",
+        )),
       robeText,
     );
     await capture("rare");
@@ -708,16 +723,27 @@ Item Level: 81
       text: "Ritual Favours",
       hits: [
         { x: 0.4, y: 0.4, count: 1, name: "Cursecarver" },
-        { x: 0.5, y: 0.4, count: 0, name: "" },
+        { x: 0.5, y: 0.4, count: 1, name: "Chaos Orb" },
+        { x: 0.6, y: 0.4, count: 2, name: "Exalted Orb" },
+        { x: 0.7, y: 0.4, count: 0, name: "" },
       ],
     });
     await new Promise((resolve) => setTimeout(resolve, 150));
-    assert.equal(
-      await w.webContents.executeJavaScript(
-        "document.querySelector('[data-best=true]').innerText",
-      ),
-      "2d",
+    assert.deepEqual(
+      await run(`(async () => {
+      const tags = [...document.querySelectorAll('[data-best]')];
+      await Promise.all(tags.map(el => el.querySelector("img")?.decode()));
+      if (tags.some(el => el.querySelector("img")?.clientWidth < 16)) throw Error("Small currency icon");
+      return tags.map(el => [el.innerText, el.querySelector("img")?.alt ?? "", el.dataset.best]);
+    })()`),
+      [
+        ["2", "Divine Orb", "true"],
+        ["1", "Chaos Orb", "false"],
+        ["2", "Exalted Orb", "false"],
+        ["?", "", "false"],
+      ],
     );
+    await capture("reward-icons");
     await checkDismiss("[data-best=true]");
     const worker = utilityProcess.fork(join(root, "out/scanner.cjs"));
     const scene = new PNG({ width: 2560, height: 1440 });

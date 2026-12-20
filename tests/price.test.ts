@@ -11,12 +11,26 @@ const b: Book = {
   Rates: { exalted: 1, chaos: 15, divine: 300 },
 };
 test("currency boundaries, stacks and missing prices", () => {
-  expect(money(14, "Auto", b)).toBe("14 ex");
-  expect(money(quote(b, ["Alloy"], 3), "Auto", b)).toBe("1 c");
-  expect(money(300, "Auto", b)).toBe("1 div");
-  expect(money(300, "Chaos", b)).toBe("20 c");
-  expect(money(quote(b, ["Missing"]), "Auto", b)).toBe("?");
-  expect(money(1, "Divine")).toBe("?");
+  expect(money(14, "Auto", b)).toEqual({ amount: "14", currency: "exalted" });
+  expect(money(quote(b, ["Alloy"], 3), "Auto", b)).toEqual({
+    amount: "1",
+    currency: "chaos",
+  });
+  expect(money(300, "Auto", b)).toEqual({ amount: "1", currency: "divine" });
+  expect(money(300, "Chaos", b)).toEqual({ amount: "20", currency: "chaos" });
+  expect(money(quote(b, ["Missing"]), "Auto", b)).toBeUndefined();
+  expect(money(1, "Divine")).toBeUndefined();
+});
+test("reward amounts keep compact precision separately from the orb", () => {
+  expect(money(12345, "Exalted", b, true)).toEqual({
+    amount: "12.3k",
+    currency: "exalted",
+  });
+  expect(money(1234500, "Exalted", b, true)?.amount).toBe("1.23M");
+  expect(money(1, "Divine", b, true)).toEqual({
+    amount: "<0.01",
+    currency: "divine",
+  });
 });
 test("Scout and Trade use the uncut gem level, not its item level or a different variant", () => {
   const gem = parse(`Item Class: Uncut Skill Gems

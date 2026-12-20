@@ -9,7 +9,8 @@ import {
   Download,
   Plus,
 } from "lucide-react";
-import { examples, artwork } from "./profile";
+import { examples } from "./profile";
+import { CurrencyIcon } from "../Currency";
 import { Heading, Slot, Corners, Modal, useStored } from "./shared";
 import { type Deal, filterDeals, totals, csv } from "./ledger";
 const units = ["Exalted Orb", "Chaos Orb", "Divine Orb"];
@@ -55,9 +56,7 @@ export function Trades() {
   const [edit, open] = useState<Deal>();
   const rows = filterDeals(demo ? sample : deals, search, side, days, unit);
   const amounts = totals(rows);
-  const icon = (size: number) => (
-    <img src={artwork(unit)} alt={unit} width={size} height={size} />
-  );
+  const icon = (size: number) => <CurrencyIcon name={unit} size={size} />;
   const price = (v: number, sign = false) => (
     <span className={"price" + (Math.abs(v) >= 100000 ? " long" : "")}>
       {v > 0 && sign ? "+" : ""}

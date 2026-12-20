@@ -15,8 +15,13 @@ export type Estimate = {
   Median: number | null;
   AsOf: string;
 };
-export function money(value: number | undefined, mode: string, book?: Book) {
-  if (!value || value <= 0 || !Number.isFinite(value)) return "?";
+export function money(
+  value: number | undefined,
+  mode: string,
+  book?: Book,
+  compact = false,
+) {
+  if (!value || value <= 0 || !Number.isFinite(value)) return;
   const rates = book?.Rates;
   const c = rates ? rates.chaos / rates.exalted : Infinity,
     d = rates ? rates.divine / rates.exalted : Infinity;
@@ -29,28 +34,17 @@ export function money(value: number | undefined, mode: string, book?: Book) {
           : "Exalted"
       : mode;
   const ratio = unit === "Divine" ? d : unit === "Chaos" ? c : 1;
-  if (!Number.isFinite(ratio) || !ratio) return "?";
+  if (!Number.isFinite(ratio) || !ratio) return;
   const n = value / ratio;
-  return (
-    (n < 0.01 ? "<0.01" : String(Number(n.toFixed(n >= 100 ? 1 : 2)))) +
-    " " +
-    (unit === "Divine" ? "div" : unit === "Chaos" ? "c" : "ex")
-  );
+  const rounded = Number(n.toFixed(n >= 100 ? 1 : 2));
+  const amount =
+    n < 0.01 ? "<0.01" : compact ? compactAmount(rounded) : String(rounded);
+  return { amount, currency: unit.toLowerCase() };
 }
-export function compact(value: number | undefined, mode: string, b?: Book) {
-  const text = money(value, mode, b);
-  if (text === "?") return text;
-  const [v, unit] = text.split(" ");
-  const amount = Number(v);
-  const amountText =
-    amount >= 1e6
-      ? +(amount / 1e6).toPrecision(3) + "M"
-      : amount >= 1000
-        ? +(amount / 1000).toPrecision(3) + "k"
-        : Number.isFinite(amount)
-          ? String(+amount.toPrecision(3))
-          : v;
-  return amountText + unit[0];
+function compactAmount(amount: number) {
+  if (amount >= 1e6) return +(amount / 1e6).toPrecision(3) + "M";
+  if (amount >= 1000) return +(amount / 1000).toPrecision(3) + "k";
+  return String(+amount.toPrecision(3));
 }
 export function age(b: Book) {
   return (

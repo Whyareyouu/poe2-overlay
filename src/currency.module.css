@@ -1,0 +1,13 @@
+.amount {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.icon:not([width]) {
+  width: max(16px, 1.35em);
+  height: max(16px, 1.35em);
+  vertical-align: middle;
+  object-fit: contain;
+}
+.amount .icon {
+  margin-left: 0.2em;
+}

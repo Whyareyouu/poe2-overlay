@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ChevronRight } from "lucide-react";
 import type { Comparison } from "./listings";
 import { Tiers } from "./Tiers";
+import { Price } from "./Currency";
 import s from "./card.module.css";
 
 function elapsed(indexed?: string) {
@@ -73,14 +74,7 @@ export function Offers({
               >
                 <span>
                   <ChevronRight size={13} />
-                  {price.amount}{" "}
-                  {price.currency === "exalted"
-                    ? "ex"
-                    : price.currency === "divine"
-                      ? "div"
-                      : price.currency === "chaos"
-                        ? "c"
-                        : price.currency}
+                  <Price price={price} />
                 </span>
                 <span
                   className={excluded ? s.excluded : undefined}

@@ -1,5 +1,6 @@
 import type { Panel } from "./model";
-import { age, money, compact, quote } from "./price";
+import { age, money, quote } from "./price";
+import { Price } from "./Currency";
 import styles from "./prices.module.css";
 export function Prices({ p }: { p: Panel }) {
   const { settings, book } = p;
@@ -28,9 +29,14 @@ export function Prices({ p }: { p: Panel }) {
               "vh,24px)",
           }}
         >
-          {p.text === "Runeshape Combinations"
-            ? money(h.value, settings.currency, book)
-            : compact(h.value, settings.currency, book)}
+          <Price
+            price={money(
+              h.value,
+              settings.currency,
+              book,
+              p.text !== "Runeshape Combinations",
+            )}
+          />
         </div>
       ))}
     </>

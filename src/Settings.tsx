@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { defaults, type Panel, type Settings as Config } from "./model";
 import { age, money } from "./price";
+import { CurrencyIcon, Price } from "./Currency";
 import { Heading, PanelTitle } from "./dashboard/shared";
 import s from "./settings.module.css";
 const tabs = [
@@ -248,7 +249,9 @@ export function Settings({
               </label>
               <p>Оверлей закрывается по Esc или клику за его пределами.</p>
               <label>
-                Минимальная цена награды, ex
+                <span>
+                  Минимальная цена награды <CurrencyIcon name="Exalted Orb" />
+                </span>
                 <input
                   type="number"
                   min="0"
@@ -304,7 +307,7 @@ export function Settings({
                 >
                   {["Auto", "Exalted", "Chaos", "Divine"].map((l) => (
                     <option key={l} value={l}>
-                      {l === "Auto" ? "Авто · ex → c → div" : l + " Orb"}
+                      {l === "Auto" ? "Автоматически" : l + " Orb"}
                     </option>
                   ))}
                 </select>
@@ -316,12 +319,16 @@ export function Settings({
             </h2>
             <section className={s.two}>
               <label>
-                1 Divine Orb
-                <strong>{money(book?.Rates.divine, "Exalted", book)}</strong>
+                <Price price={{ amount: 1, currency: "divine" }} />
+                <strong>
+                  <Price price={money(book?.Rates.divine, "Exalted", book)} />
+                </strong>
               </label>
               <label>
-                1 Chaos Orb
-                <strong>{money(book?.Rates.chaos, "Exalted", book)}</strong>
+                <Price price={{ amount: 1, currency: "chaos" }} />
+                <strong>
+                  <Price price={money(book?.Rates.chaos, "Exalted", book)} />
+                </strong>
               </label>
             </section>
             <p>
