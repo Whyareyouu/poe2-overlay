@@ -73,6 +73,13 @@ test("similar keeps the base, rarity and three broad numeric filters", () => {
     },
   ]);
 });
+test("key properties can use the item's thresholds without changing selection", () => {
+  const exact = similar(robe.filters, false);
+  expect(exact.map((f) => f.enabled)).toEqual(filters.map((f) => f.enabled));
+  expect(exact.filter((f) => f.enabled && f.min).map((f) => f.min)).toEqual([
+    300, 100, 70,
+  ]);
+});
 test("wider relaxes one mod but retains the base and at least one stat", () => {
   const next = wider(filters)!;
   expect(

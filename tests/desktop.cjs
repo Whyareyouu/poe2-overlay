@@ -40,6 +40,7 @@ app
       width: 720,
       height: 740,
       useContentSize: true,
+      enableLargerThanScreen: true,
       show: false,
       frame: false,
       webPreferences: {
@@ -49,7 +50,7 @@ app
       },
     });
     const ready = once(ipcMain, "ready");
-    w.webContents.on("console-message", (_, d) => {
+    w.webContents.on("console-message", (d) => {
       if (d.level === "error") console.error(d.message);
     });
     await w.loadFile(join(root, "dist/index.html"));
@@ -82,22 +83,28 @@ app
     let queries = 0,
       opened = 0,
       robes = 0;
-    let lastStats;
+    let lastStats, finishRequest;
     ipcMain.on("trade", () => opened++);
     ipcMain.handle("listings", (_, token, league, body) => {
       queries++;
       assert.equal(league, "Standard");
       lastStats = body.query.stats[0].filters;
-      if (token === 4) return { id: "totals", at: Date.now(), listings: [] };
+      if (token === 5 && finishRequest)
+        return { id: "empty", at: Date.now(), listings: [] };
+      if (token === 5)
+        return new Promise((resolve) => {
+          finishRequest = () =>
+            resolve({ id: "empty", at: Date.now(), listings: [] });
+        });
       if (body.query.type === "Vile Robe") {
         robes++;
-        const strict = body.query.stats[0].filters.length === 2;
+        const strict = token === 3 && body.query.stats[0].filters.length === 2;
         return {
           id: "robe",
           at: Date.now(),
           listings: strict
             ? []
-            : [20, 20, 20].map((amount, i) => ({
+            : Array.from({ length: token === 3 ? 3 : 10 }, (_, i) => ({
                 item: {
                   name: "Test Shroud",
                   typeLine: "Vile Robe",
@@ -109,19 +116,26 @@ app
                       values: [[String(540 + 12 * i), 1]],
                     },
                   ],
-                  explicitMods: [
-                    {
-                      hash: "stat.explicit.stat_3299347043",
-                      description: "+90 to maximum Life",
-                    },
-                  ],
+                  explicitMods:
+                    token !== 3
+                      ? [
+                          "+46 to Spirit",
+                          "+30% to Fire Resistance",
+                          "+29% to Cold Resistance",
+                        ]
+                      : [
+                          {
+                            hash: "stat.explicit.stat_3299347043",
+                            description: "+90 to maximum Life",
+                          },
+                        ],
                 },
                 listing: {
                   account: { name: "Example#000" + i },
                   indexed: new Date(
                     Date.now() - 3600000 * (i + 1),
                   ).toISOString(),
-                  price: { amount, currency: "exalted" },
+                  price: { amount: 20, currency: "exalted" },
                 },
               })),
         };
@@ -153,6 +167,22 @@ app
         })),
       };
     });
+    const allVisible = () =>
+      w.webContents.executeJavaScript(`(() => {
+      const el = document.querySelector('[aria-label="Свойства предмета"]');
+      return el.scrollHeight <= el.clientHeight + 1;
+    })()`);
+    const capture = async (name) => {
+      // A hidden window can still have the previous frame in its backing store.
+      await w.webContents.capturePage();
+      await w.webContents.executeJavaScript(
+        "new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))",
+      );
+      writeFileSync(
+        join(dir, name + ".png"),
+        (await w.webContents.capturePage()).toPNG(),
+      );
+    };
     for (const mode of ["settings", "item"]) {
       if (mode === "item") w.setContentSize(635, 820);
       w.webContents.send("panel", {
@@ -170,15 +200,20 @@ app
         text.includes(mode === "settings" ? "Сохранить" : "Cursecarver"),
         text,
       );
-      const image = await w.webContents.capturePage();
-      writeFileSync(join(dir, mode + ".png"), image.toPNG());
+      await capture(mode);
       if (mode === "item") {
+        assert.ok(await allVisible(), "Cursecarver with listings should fit");
         await checkDismiss("header");
         const settingsClick = once(ipcMain, "settings");
         await w.webContents.executeJavaScript(
           "document.querySelector('header button').click()",
         );
         await settingsClick;
+        const closeClick = once(ipcMain, "close");
+        await w.webContents.executeJavaScript(
+          "document.querySelector('header button[aria-label=Закрыть]').click()",
+        );
+        await closeClick;
         assert.equal(queries, 1);
         assert.ok(
           text.includes("Example#0000") &&
@@ -233,6 +268,15 @@ app
         assert.equal(opened, 1);
       }
     }
+    const run = async (js) => {
+      const result = await w.webContents.executeJavaScript(js);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return result;
+    };
+    const toggle = (label) =>
+      run(
+        `[...document.querySelectorAll("article button")].find(b => b.textContent.includes("${label}")).click()`,
+      );
     for (const scale of [1, 1.25, 1.5]) {
       w.setContentSize(Math.round(635 * scale), 740);
       w.webContents.send("panel", {
@@ -254,6 +298,28 @@ app
       );
       assert.deepEqual(regions, ["drag", "no-drag", "none", "none"]);
       await checkDismiss("footer button");
+      if (scale === 1.5) {
+        assert.ok(!(await allVisible()));
+        await capture("scaled");
+        for (
+          let page = 0;
+          page < 3 &&
+          (await run('document.body.innerText.includes("Ещё свойства")'));
+          page++
+        )
+          await toggle("Ещё свойства");
+        assert.ok(
+          await run(`(() => {
+          const el = document.querySelector("[role=region]");
+          return el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
+        })()`),
+        );
+        await toggle("В начало");
+        assert.equal(
+          await run('document.querySelector("[role=region]").scrollTop'),
+          0,
+        );
+      }
     }
     w.setContentSize(635, 820);
     w.webContents.send("panel", {
@@ -281,18 +347,16 @@ Item Level: 81
     );
     assert.equal(robes, 2, robeText);
     assert.ok(
-      robeText.includes("Поиск расширен") &&
+      (await w.webContents.executeJavaScript(
+        'document.querySelector("footer select").selectedOptions[0].textContent === "Поиск расширен"',
+      )) &&
         robeText.includes("Снят при расширении") &&
         robeText.includes("≈ 25.9 ex") &&
         robeText.includes("Медиана без поправки 20 ex"),
       robeText,
     );
-    writeFileSync(
-      join(dir, "rare.png"),
-      (await w.webContents.capturePage()).toPNG(),
-    );
-    w.setContentSize(635, 1000);
-    w.webContents.send("panel", {
+    await capture("rare");
+    const shroud = {
       settings,
       mode: "item",
       book,
@@ -320,18 +384,52 @@ Item Level: 81
 { Crafted Prefix Modifier "Hybrid" (Tier: 4) }
 +15 to maximum Energy Shield
 24% increased Energy Shield`,
-    });
-    const run = async (js) => {
-      const result = await w.webContents.executeJavaScript(js);
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      return result;
     };
+    w.setContentSize(635, 1000);
+    w.webContents.send("panel", {
+      ...shroud,
+      revision: 6,
+      text: shroud.text.replace(
+        "Item Level: 81",
+        `Requirements:
+Level: 65
+Int: 95
+--------
+Sockets: S S
+--------
+Item Level: 81
+--------
+38% increased Armour, Evasion and Energy Shield (rune)`,
+      ),
+    });
     await new Promise((resolve) => setTimeout(resolve, 250));
-    const toggle = (label) =>
-      run(
-        `[...document.querySelectorAll("article button")].find(b => b.textContent.includes("${label}")).click()`,
-      );
-    await toggle("Exact Match");
+    await capture("full");
+    assert.equal(
+      await run('document.querySelectorAll("section button").length'),
+      10,
+    );
+    assert.ok(await allVisible(), "Vile Robe with listings should fit");
+    assert.ok(
+      await run(
+        'document.body.innerText.includes("Rune Sockets") && document.body.innerText.includes("38% increased Armour")',
+      ),
+    );
+    w.setContentSize(635, 740);
+    w.webContents.send("panel", shroud);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    await capture("short");
+    assert.ok(await allVisible(), "Vile Robe should still fit at 740px");
+    w.setContentSize(635, 1000);
+    const tolerance = () =>
+      run('document.querySelector("footer input").click()');
+    const selectPreset = (name) =>
+      run(`(() => {
+      const control = document.querySelector("footer select");
+      control.value = "${name}";
+      control.dispatchEvent(new Event("change", { bubbles: true }));
+    })()`);
+    await selectPreset("item");
+    await tolerance();
     assert.deepEqual(
       await run(`[...document.querySelectorAll('[data-kind=stat]')]
         .filter(row => row.textContent.includes("increased Energy Shield"))
@@ -352,14 +450,15 @@ Item Level: 81
     );
     await toggle("58% total Elemental Resistance");
     await toggle("6 total to Attributes");
-    await w.webContents.capturePage();
-    await run(
-      "new Promise(resolve => requestAnimationFrame(() => resolve(true)))",
+    await tolerance();
+    assert.deepEqual(
+      await run(
+        `[...document.querySelectorAll('[data-kind=total][data-on=true] input:first-child')].map(e => e.valueAsNumber)`,
+      ),
+      [41.4, 5.4, 52.2],
     );
-    writeFileSync(
-      join(dir, "totals.png"),
-      (await w.webContents.capturePage()).toPNG(),
-    );
+    await tolerance();
+    await capture("totals");
     await toggle("Суммарные фильтры");
     assert.equal(
       await run('document.querySelectorAll("[data-kind=total]").length'),
@@ -398,6 +497,57 @@ Item Level: 81
       ),
     );
     w.setContentSize(635, 820);
+    w.webContents.send("panel", {
+      settings,
+      mode: "item",
+      book,
+      text: example,
+      revision: 5,
+    });
+    await run("true");
+    assert.ok(
+      await run(
+        'document.querySelector("footer button").disabled && document.body.innerText.includes("Ищу аналоги")',
+      ),
+    );
+    await capture("loading");
+    finishRequest();
+    await run("true");
+    assert.ok(
+      await run('document.body.innerText.includes("Нет предложений с ценой")'),
+    );
+    await capture("empty");
+    // Exercise native input and keyboard focus without showing the test window.
+    const keyboard = w.webContents.debugger;
+    keyboard.attach();
+    await keyboard.sendCommand("Emulation.setFocusEmulationEnabled", {
+      enabled: true,
+    });
+    await run(
+      `document.querySelector('input[aria-label="Item Level · 80 max"]').focus()`,
+    );
+    await keyboard.sendCommand("Input.insertText", { text: "10" });
+    await run("document.querySelector('footer button').click()");
+    assert.ok(
+      await run(
+        'document.querySelector("[role=alert]").textContent.includes("Минимум больше максимума")',
+      ),
+    );
+    await capture("invalid");
+    await run('document.querySelector("footer select").focus()');
+    await keyboard.sendCommand("Input.dispatchKeyEvent", {
+      type: "keyDown",
+      key: "Tab",
+      code: "Tab",
+      windowsVirtualKeyCode: 9,
+    });
+    assert.ok(
+      await run(
+        'document.activeElement.matches("footer input:focus-visible") && getComputedStyle(document.activeElement).outlineStyle === "solid"',
+      ),
+    );
+    await capture("focus");
+    keyboard.detach();
     w.webContents.send("panel", {
       settings,
       mode: "scan",

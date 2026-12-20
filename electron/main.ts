@@ -131,17 +131,26 @@ function show(p: Panel, b?: Bounds) {
       })
     : screen.getPrimaryDisplay().workArea;
   const full = p.mode === "scan";
-  const width = Math.min(game.width, Math.round(635 * settings.scale));
+  const savedArea =
+    p.mode === "item" && itemPosition
+      ? screen.getDisplayMatching(itemPosition).workArea
+      : undefined;
+  const width = Math.min(
+    game.width,
+    savedArea?.width ?? game.width,
+    Math.round(635 * settings.scale),
+  );
   const height = Math.min(
     game.height,
-    Math.round((p.mode === "message" ? 150 : 820) * settings.scale),
+    savedArea?.height ?? game.height,
+    Math.round((p.mode === "message" ? 150 : 1160) * settings.scale),
   );
   const right = b && b.MouseX < b.X + b.Width / 2;
   let x = game.x + (right ? game.width - width : 0);
   let y = game.y + Math.floor((game.height - height) / 2);
-  if (p.mode === "item" && itemPosition) {
+  if (savedArea && itemPosition) {
     // Keep the title bar reachable after a monitor or scale change.
-    const area = screen.getDisplayMatching(itemPosition).workArea;
+    const area = savedArea;
     x = Math.max(area.x, Math.min(itemPosition.x, area.x + area.width - width));
     y = Math.max(
       area.y,

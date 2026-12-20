@@ -47,7 +47,7 @@ export type TradeResult = {
 const mainStats = ["dps", "es", "ar", "ev", "block", "spirit"];
 // Exact copies of six-affix rares are uncommon. Keep the base, rarity,
 // corruption and up to three numeric filters, preferring total defences/DPS.
-export function similar(filters: Filter[]) {
+export function similar(filters: Filter[], broad = true) {
   const relevant = filters.filter((f) => f.enabled && f.min && f.min > 0);
   const primary = relevant
     .filter((f) => mainStats.includes(f.id))
@@ -84,7 +84,7 @@ export function similar(filters: Filter[]) {
     if (selected.size === 3) break;
     selected.add(combine && overlaps(f, elemental) ? elemental : f);
   }
-  return loosen(filters, true).map((f, i) => {
+  return loosen(filters, broad).map((f, i) => {
     if (f.group === "stat" || f.group === "equipment_filters")
       f.enabled = selected.has(filters[i]);
     return f;

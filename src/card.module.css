@@ -5,7 +5,7 @@
   display: flex;
   flex-direction: column;
   max-height: calc(100vh / var(--scale, 1) - 16px);
-  gap: 7px;
+  gap: 4px;
   filter: drop-shadow(0 5px 7px #0009);
 }
 .card header,
@@ -21,7 +21,7 @@
 }
 .card header,
 .card footer,
-.mode,
+.options,
 .inputs {
   display: flex;
   align-items: center;
@@ -29,7 +29,7 @@
 .card header {
   app-region: drag;
   user-select: none;
-  padding: 3px 8px;
+  padding: 0 8px;
   color: #bba47a;
   font-size: 13px;
 }
@@ -54,22 +54,22 @@
   gap: 8px;
 }
 .card article {
-  min-height: 160px;
-  flex-shrink: 10;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: 8px 10px 0;
+  padding: 6px 9px;
 }
 .card h1 {
   position: relative;
   text-align: center;
   font:
-    small-caps 22px/1.12 Georgia,
+    small-caps 20px/1.15 Georgia,
     serif;
   letter-spacing: 0.045em;
   font-weight: 600;
-  margin: 0 0 8px;
-  padding: 8px 30px;
+  margin: 0;
+  padding: 6px 36px;
+  overflow-wrap: anywhere;
   background:
     radial-gradient(ellipse, #48281a88, transparent 70%),
     linear-gradient(90deg, #85451a42, #1a1410, #85451a42);
@@ -82,8 +82,8 @@
   top: 50%;
   left: 10px;
   transform: translateY(-50%) rotate(45deg);
-  line-height: 24px;
-  width: 24px;
+  line-height: 15px;
+  width: 15px;
   border: 1px solid #b87239;
   outline: 1px solid #663a1d;
   outline-offset: 3px;
@@ -93,15 +93,64 @@
   left: auto;
   right: 10px;
 }
+.card h1 span {
+  font-size: 0.9em;
+  font-weight: normal;
+}
+.options {
+  gap: 4px;
+  flex-wrap: wrap;
+  padding: 4px 0;
+  border-bottom: 1px solid #544733;
+  margin-bottom: 3px;
+}
+.options button {
+  gap: 5px;
+  padding: 3px 8px;
+  font-size: 13px;
+  min-height: 24px;
+  color: #bcb3a6;
+}
+.options button[aria-pressed="true"] {
+  color: #efd8ad;
+  background: #352c20;
+}
+.options small {
+  color: #d9aa67;
+}
+.options .more {
+  margin-left: auto;
+  min-width: 118px;
+  color: #ffda92;
+  background: #402f1d;
+}
+.options button:hover,
+.line .label:enabled:hover {
+  color: #ffe1a7;
+  background: #433522;
+}
 .rows {
-  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
   min-height: 0;
+}
+.rows::-webkit-scrollbar,
+.offers::-webkit-scrollbar {
+  width: 9px;
+  background: #100e0b;
+}
+.rows::-webkit-scrollbar-thumb,
+.offers::-webkit-scrollbar-thumb {
+  background: #ab8959;
+  border: 2px solid #100e0b;
+  border-radius: 6px;
 }
 .line {
   display: grid;
-  grid-template-columns: 1fr 132px;
+  grid-template-columns: minmax(0, 1fr) 132px;
   gap: 9px;
-  min-height: 27px;
+  flex-basis: 24px;
   align-items: center;
 }
 .line[data-kind="stat"] {
@@ -110,8 +159,8 @@
 .card .totals {
   color: #dab982;
   width: 100%;
-  margin: 6px 0 3px;
-  padding: 5px 8px;
+  margin: 4px 0 2px;
+  padding: 3px 8px;
   border-block: 1px solid #55432e;
   background: linear-gradient(90deg, #30271d, #211d18);
   font-size: 13px;
@@ -131,23 +180,32 @@
   background: #d29b4229;
 }
 .line[data-kind="stat"]:not([data-kind="stat"] + *) {
-  margin-top: 7px;
+  margin-top: 4px;
   border-top: 1px solid #544733;
-  padding-top: 7px;
+  padding-top: 2px;
+  flex-basis: 27px;
 }
 .line[data-on="false"] .statText {
-  opacity: 0.57;
+  opacity: 0.82;
 }
-.line[data-on="true"] .statText {
-  background: #ffffff12;
+.line[data-on="true"] .label {
+  background: linear-gradient(90deg, #c09d5615, #c09d5626, #c09d5615);
+}
+.line .label:disabled {
+  opacity: 1;
+}
+.statText {
+  overflow-wrap: anywhere;
 }
 .line .label {
   font:
-    small-caps 16px/1.15 Georgia,
+    small-caps 15px/1.15 Georgia,
     serif;
   letter-spacing: 0.018em;
   position: relative;
-  padding: 3px 6px 3px 20px;
+  min-height: 20px;
+  align-self: stretch;
+  padding: 1px 5px 1px 20px;
 }
 .tiers {
   display: inline-flex;
@@ -190,6 +248,7 @@
   color: #d9aa67;
 }
 .inputs {
+  align-self: stretch;
   gap: 3px;
   color: #cfbf9f;
   justify-content: center;
@@ -198,66 +257,94 @@
 .inputs select {
   width: 100%;
   min-width: 0;
-  height: 24px;
-  padding: 1px 5px;
+  height: 100%;
+  min-height: 19px;
+  max-height: 22px;
+  padding: 0 5px;
   font: 13px "Segoe UI";
-  background: #151412;
+  background: #211e19;
+}
+.line[data-on="false"] :is(input, select) {
+  color: #aca290;
+  border-color: #41382b;
+  background: #171612;
+}
+.inputs input::placeholder {
+  color: #a29888;
 }
 .inputs input::-webkit-inner-spin-button {
   appearance: none;
 }
-.mode {
-  justify-content: center;
-  gap: 18px;
-  padding: 7px;
-  border-top: 1px solid #453826;
-  margin-top: 8px;
-}
-.mode button {
-  color: #bc9b70;
-}
-.mode button[aria-pressed="true"] {
-  color: #fff1d2;
-}
 .value {
   text-align: center;
-  padding: 9px;
+  padding: 5px 8px;
   font-size: 13px;
 }
 .value strong,
 .value small {
   display: block;
 }
+.value .market {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0 12px;
+  flex-wrap: wrap;
+}
 .value strong {
   font: 600 21px Georgia;
   color: #f9deb1;
-  margin: 4px;
+  margin: 1px;
 }
 .value small {
   color: #c3b699;
   font-size: 12px;
 }
 .raw {
-  margin-left: 12px;
   color: #e6d9bf;
   font: 13px "Segoe UI";
 }
 .card footer {
   padding: 4px;
-  gap: 4px;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.card footer label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  color: #ebd5af;
+  padding: 5px;
+  cursor: pointer;
+}
+.card footer input {
+  accent-color: #ebbf82;
+  width: 15px;
+  height: 15px;
+  margin: 0;
 }
 .card footer button {
   font-weight: 600;
-  padding: 9px 14px;
+  padding: 7px 12px;
   background: linear-gradient(#3a3127, #2a241d);
   border: 1px solid #b18f63;
   outline: 1px solid #5b4833;
   outline-offset: 2px;
 }
-.card footer button:first-child {
+.card footer button:first-of-type {
   flex: 1;
 }
+.card :is(button, input, select):focus-visible {
+  outline: 2px solid #ffcf8c;
+  outline-offset: -2px;
+}
+.card footer input:focus-visible {
+  outline-offset: 2px;
+}
 .card [role="alert"] {
+  overflow-wrap: anywhere;
+  max-height: 20vh;
+  overflow: auto;
   background: #351f19;
   color: #ffbfa2;
   padding: 6px;
@@ -270,8 +357,10 @@
 }
 .offers {
   overflow: auto;
-  max-height: min(212px, calc(26vh / var(--scale)));
-  min-height: 68px;
+  /* Let listings give up space before the item's own properties. */
+  flex-shrink: 1000;
+  max-height: 318px;
+  min-height: 86px;
   font-size: 13px;
   scrollbar-gutter: stable;
 }
@@ -282,7 +371,7 @@
   grid-template-columns: 1.4fr 1.35fr 0.6fr 0.7fr 1.7fr 1fr;
   gap: 6px;
   text-align: left;
-  padding: 6px 12px;
+  padding: 5px 12px;
 }
 .head {
   position: sticky;

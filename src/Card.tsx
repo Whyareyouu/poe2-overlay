@@ -1,11 +1,13 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, type ReactNode } from "react";
 import {
   ChevronDown,
+  ChevronUp,
   ExternalLink,
   GripVertical,
   Settings,
   Search,
   Sigma,
+  X,
 } from "lucide-react";
 import {
   parse,
@@ -35,6 +37,65 @@ const colors: Record<string, string> = {
   Currency: "#b5ac8e",
   Gem: "#58cbb6",
 };
+function Properties({
+  options,
+  children,
+}: {
+  options: ReactNode;
+  children: ReactNode;
+}) {
+  const list = useRef<HTMLDivElement>(null);
+  const [direction, setDirection] = useState<"down" | "up" | null>(null);
+  useEffect(() => {
+    const el = list.current!;
+    function update() {
+      const end = el.scrollHeight - el.clientHeight;
+      setDirection(end <= 1 ? null : el.scrollTop >= end - 1 ? "up" : "down");
+    }
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    el.addEventListener("scroll", update);
+    return () => {
+      observer.disconnect();
+      el.removeEventListener("scroll", update);
+    };
+  }, [children]);
+  return (
+    <>
+      <div className={s.options}>
+        {options}
+        {direction && (
+          <button
+            className={s.more}
+            onClick={() => {
+              const el = list.current!;
+              if (direction === "up") el.scrollTop = 0;
+              else el.scrollTop += Math.max(24, el.clientHeight - 24);
+            }}
+          >
+            {direction === "up" ? (
+              <>
+                В начало <ChevronUp size={15} />
+              </>
+            ) : (
+              <>
+                Ещё свойства <ChevronDown size={15} />
+              </>
+            )}
+          </button>
+        )}
+      </div>
+      <div
+        ref={list}
+        className={s.rows}
+        role="region"
+        aria-label="Свойства предмета"
+      >
+        {children}
+      </div>
+    </>
+  );
+}
 function Row({
   f,
   dropped,
@@ -45,6 +106,13 @@ function Row({
   change: (p: Partial<Filter>) => void;
 }) {
   const toggle = () => change({ enabled: !f.enabled });
+  if (f.option !== undefined)
+    return (
+      <button title={f.label} aria-pressed={f.enabled} onClick={toggle}>
+        <small aria-hidden="true">{f.enabled ? "◆" : "◇"}</small>
+        {f.id === "name" ? "Имя" : f.id === "type" ? "База" : f.label}
+      </button>
+    );
   return (
     <div
       className={s.line}
@@ -89,15 +157,6 @@ function Row({
             {f.alternatives.map((id) => (
               <option key={id}>{id}</option>
             ))}
-          </select>
-        ) : f.option !== undefined ? (
-          <select
-            aria-label={f.label}
-            value={f.enabled ? "yes" : "no"}
-            onChange={toggle}
-          >
-            <option value="yes">Yes</option>
-            <option value="no">Any</option>
           </select>
         ) : (
           (["min", "max"] as const).map((k) => (
@@ -167,18 +226,16 @@ function Valuation({
       .join(" · ");
     return (
       <section className={s.value} aria-live="polite">
-        <div>
+        <div className={s.market}>
           PoE2 Trade ·{" "}
           {market.adjusted
             ? "С поправкой на характеристики"
             : "Медиана предложений"}
-        </div>
-        <strong>
-          ≈ {adjusted}
+          <strong>≈ {adjusted}</strong>
           {raw !== adjusted && (
             <span className={s.raw}>Медиана без поправки {raw}</span>
           )}
-        </strong>
+        </div>
         {sample}
         {details && <small>{details}</small>}
       </section>
@@ -235,9 +292,9 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
   const [rows, set] = useState(() =>
     auto ? similar(item.filters) : item.filters,
   );
-  const [preset, mode] = useState(auto ? 0 : 1);
+  const [preset, setPreset] = useState(auto ? "key" : "item");
+  const [broad, setBroad] = useState(auto);
   const [showTotals, setShowTotals] = useState(true);
-  const totalsButton = useRef<HTMLButtonElement>(null);
   const firstTotal = rows.findIndex((f) => f.tag === "pseudo");
   const combined = rows.filter((f) => f.tag === "pseudo");
   const activeTotals = combined.filter((f) => f.enabled).length;
@@ -264,6 +321,7 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
           active && automatic && !data.listings.length && wider(filters);
         if (fallback) {
           set(fallback);
+          setPreset("custom");
           data = await search(fallback);
         }
         if (active) receive(data);
@@ -295,11 +353,18 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
         f={f}
         dropped={i === dropped}
         change={(patch) => {
+          setPreset("custom");
           changeRows(editFilter(rows, i, patch));
         }}
       />
     );
   }
+  const options = rows.map((f, i) =>
+    f.option !== undefined ? row(f, i) : null,
+  );
+  const properties = rows.map((f, i) =>
+    f.option === undefined ? row(f, i) : null,
+  );
   function openBrowser() {
     try {
       window.lens.trade(tradeURL(rows, league, result?.id));
@@ -321,40 +386,34 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
         <GripVertical size={18} aria-label="Перетащите окно за заголовок" />
         <span>
           Wraeclast Lens <i> / </i> {league || "PoE 2"}
-          {dropped >= 0 && " · Поиск расширен"}
         </span>
         <button aria-label="Настройки" onClick={window.lens.settings}>
           <Settings size={17} />
+        </button>
+        <button
+          aria-label="Закрыть"
+          title="Закрыть (Esc)"
+          onClick={window.lens.close}
+        >
+          <X size={17} />
         </button>
       </header>
       <article>
         <h1 style={{ color: colors[item.rarity] }}>
           {item.name}
-          {item.base !== item.name && (
-            <>
-              <br />
-              {item.base}
-            </>
-          )}
+          {item.base !== item.name && <span> · {item.base}</span>}
         </h1>
-        <div className={s.rows}>
+        <Properties options={options}>
           {firstTotal < 0 ? (
-            rows.map(row)
+            properties
           ) : (
             <>
-              {rows.slice(0, firstTotal).map(row)}
+              {properties.slice(0, firstTotal)}
               <button
                 type="button"
-                ref={totalsButton}
                 className={s.totals}
                 aria-expanded={showTotals}
-                onClick={() => {
-                  setShowTotals(!showTotals);
-                  if (!showTotals)
-                    requestAnimationFrame(() =>
-                      totalsButton.current?.scrollIntoView({ block: "start" }),
-                    );
-                }}
+                onClick={() => setShowTotals(!showTotals)}
               >
                 <Sigma size={15} /> Суммарные фильтры
                 <span>
@@ -362,35 +421,10 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
                 </span>
                 <ChevronDown size={15} />
               </button>
-              {rows.slice(firstTotal).map((f, i) => row(f, firstTotal + i))}
+              {properties.slice(firstTotal)}
             </>
           )}
-        </div>
-        <div className={s.mode}>
-          {["Похожие (−10%)", "Exact Match", "Broad (−10%)"].map((t, i) => (
-            <button
-              key={t}
-              aria-pressed={preset === i}
-              onClick={() => {
-                mode(i);
-                changeRows(
-                  i === 0
-                    ? similar(item.filters)
-                    : loosen(item.filters, i === 2).map((f, j) => ({
-                        ...f,
-                        id: rows[j].id,
-                        enabled: submitted?.automatic
-                          ? f.enabled
-                          : rows[j].enabled,
-                      })),
-                );
-              }}
-            >
-              {preset === i ? "◈ " : "◇ "}
-              {t}
-            </button>
-          ))}
-        </div>
+        </Properties>
       </article>
       <Valuation
         item={item}
@@ -408,6 +442,50 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
       )}
       {error && <div role="alert">{error}</div>}
       <footer>
+        {auto && (
+          <select
+            aria-label="Набор фильтров"
+            title="Ключевые свойства — до трёх характеристик. Полный набор включает также остальные распознанные модификаторы с однозначным фильтром."
+            value={preset}
+            onChange={(e) => {
+              const next = e.target.value;
+              setPreset(next);
+              changeRows(
+                next === "key"
+                  ? similar(item.filters, broad)
+                  : loosen(item.filters, broad),
+              );
+            }}
+          >
+            <option value="key">Ключевые свойства</option>
+            <option value="item">Полный набор</option>
+            {preset === "custom" && (
+              <option disabled value="custom">
+                {dropped >= 0 ? "Поиск расширен" : "Свой выбор"}
+              </option>
+            )}
+          </select>
+        )}
+        {item.filters.some((f) => f.min != null || f.max != null) && (
+          <label title="Пересчитать границы от значений предмета. Минимумы ниже, максимумы выше на 10%.">
+            <input
+              type="checkbox"
+              checked={broad}
+              onChange={(e) => {
+                const checked = e.target.checked;
+                setBroad(checked);
+                changeRows(
+                  loosen(item.filters, checked).map((f, i) => ({
+                    ...f,
+                    id: rows[i].id,
+                    enabled: rows[i].enabled,
+                  })),
+                );
+              }}
+            />
+            Допуск 10%
+          </label>
+        )}
         <button
           disabled={loading || !league || !rows.some((x) => x.enabled)}
           onClick={() => {
