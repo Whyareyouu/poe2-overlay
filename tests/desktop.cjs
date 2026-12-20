@@ -359,15 +359,30 @@ app
         await closeClick;
         assert.equal(queries, 1);
         assert.ok(
-          text.includes("Example#0000") &&
-            text.includes(
-              "Найдено 80 · Загружено 10 · В расчёте 3 · Мало данных",
-            ) &&
-            text.includes("Нижняя цена неосквернённой версии") &&
-            text.includes("2/3") &&
-            text.includes("3/3"),
+          text.includes("Примерная стоимость") &&
+            text.includes("Низкая") &&
+            !text.includes("Загружено"),
           text,
         );
+        const toggleEstimate = () =>
+          w.webContents.executeJavaScript(
+            "document.querySelector('[aria-live] summary').click()",
+          );
+        await toggleEstimate();
+        const expanded = await w.webContents.executeJavaScript(
+          "document.body.innerText",
+        );
+        assert.ok(
+          text.includes("Example#0000") &&
+            expanded.includes(
+              "Найдено 80 · Загружено 10 · В расчёте 3 · Мало данных",
+            ) &&
+            expanded.includes("Нижняя цена неосквернённой версии") &&
+            text.includes("2/3") &&
+            text.includes("3/3"),
+          expanded,
+        );
+        await toggleEstimate();
         await checkDismiss("section [aria-expanded]");
         await w.webContents.executeJavaScript(
           "[...document.querySelectorAll('section [aria-expanded]')].find(b => b.textContent.includes('Example#0000')).click()",
@@ -496,13 +511,17 @@ Item Level: 81
       )) &&
         robeText.includes("Снят при расширении") &&
         robeText.includes("≈ 25.9") &&
-        robeText.includes("Медиана без поправки 20") &&
+        !robeText.includes("Медиана без поправки") &&
         (await run(
           "document.querySelectorAll('section[aria-live] img[alt=\"Exalted Orb\"]').length === 4",
         )),
       robeText,
     );
     await capture("rare");
+    await run("document.querySelector('[aria-live] summary').click()");
+    assert.ok(
+      await run('document.body.innerText.includes("Медиана без поправки 20")'),
+    );
     // A non-empty page with no comparable items gets one automatic retry.
     // The user's subsequent manual search must keep the requested filters.
     w.webContents.send("panel", { ...robe, revision: 7 });

@@ -291,3 +291,19 @@ export function compare(
   };
 }
 export type Comparison = ReturnType<typeof compare>;
+
+// A qualitative guide to the sample, not a statistical confidence interval.
+export function reliability(
+  {
+    count,
+    low,
+    high,
+    value,
+  }: { count: number; low: number; high: number; value: number },
+  widened: boolean,
+) {
+  const spread = (high - low) / value;
+  if (count < 4 || spread > 1) return "low";
+  if (!widened && count >= 8 && spread <= 0.35) return "high";
+  return "medium";
+}

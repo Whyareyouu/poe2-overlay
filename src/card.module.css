@@ -284,12 +284,59 @@
 .value small {
   display: block;
 }
-.value .market {
+.value summary {
+  display: block;
+  cursor: pointer;
+  user-select: none;
+}
+.value summary:focus-visible {
+  outline: 1px solid #d4ad6d;
+}
+.caption,
+.metrics {
   display: flex;
   align-items: center;
   justify-content: center;
+  color: #d7d2c8;
+  gap: 4px;
+}
+.value summary:hover .caption {
+  color: #ffdfa3;
+}
+.value details[open] svg {
+  transform: rotate(180deg);
+}
+.metrics {
+  font-size: 12px;
+  color: #c3b699;
   gap: 0 12px;
   flex-wrap: wrap;
+}
+.metrics b {
+  color: #f0eee7;
+  font-weight: 600;
+}
+.metrics .high {
+  color: #88db78;
+}
+.metrics .medium {
+  color: #f6c578;
+}
+.metrics .low {
+  color: #f39780;
+}
+.value summary strong {
+  font: 600 18px "Segoe UI";
+  color: #f7f5ec;
+  margin: 3px 0;
+}
+@media (max-height: 760px) {
+  .value:has(summary) {
+    padding-block: 2px;
+  }
+  .value summary strong {
+    margin: 0;
+  }
 }
 .value strong {
   font: 600 21px Georgia;
@@ -300,9 +347,10 @@
   color: #c3b699;
   font-size: 12px;
 }
-.raw {
-  color: #e6d9bf;
-  font: 13px "Segoe UI";
+.calculation {
+  margin-top: 6px;
+  border-top: 1px solid #53432e;
+  padding-top: 4px;
 }
 .card footer {
   padding: 4px;

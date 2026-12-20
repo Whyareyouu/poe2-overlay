@@ -1,7 +1,22 @@
 import { expect, test } from "vitest";
 import { parse, tradeQuery } from "../src/item";
-import { compare, similar, wider, type Listing } from "../src/listings";
+import {
+  compare,
+  reliability,
+  similar,
+  wider,
+  type Listing,
+} from "../src/listings";
 import { TradeClient } from "../electron/trade";
+
+test("reliability reflects usable sample size, dispersion and relaxed filters", () => {
+  const sample = { count: 8, low: 85, high: 120, value: 100 };
+  expect(reliability(sample, false)).toBe("high");
+  expect(reliability(sample, true)).toBe("medium");
+  expect(reliability({ ...sample, count: 3 }, false)).toBe("low");
+  expect(reliability({ ...sample, high: 121 }, false)).toBe("medium");
+  expect(reliability({ ...sample, high: 186 }, false)).toBe("low");
+});
 
 const robe = parse(`Item Class: Body Armours
 Rarity: Rare

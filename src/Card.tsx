@@ -21,6 +21,7 @@ import {
   similar,
   wider,
   compare,
+  reliability,
   type TradeResult,
   type Comparison,
 } from "./listings";
@@ -189,18 +190,62 @@ function Row({
     </div>
   );
 }
+function Estimate({
+  amount,
+  range,
+  rating,
+  children,
+}: {
+  amount: ReactNode;
+  range: ReactNode;
+  rating?: ReturnType<typeof reliability>;
+  children: ReactNode;
+}) {
+  return (
+    <section className={s.value} aria-live="polite">
+      <details>
+        <summary>
+          <span className={s.caption}>
+            Примерная стоимость <ChevronDown size={14} />
+          </span>
+          <strong>≈ {amount}</strong>
+          <span className={s.metrics}>
+            <span>
+              Диапазон <b>{range}</b>
+            </span>
+            {rating && (
+              <span>
+                Надёжность{" "}
+                <b className={s[rating]}>
+                  {
+                    { high: "Высокая", medium: "Средняя", low: "Низкая" }[
+                      rating
+                    ]
+                  }
+                </b>
+              </span>
+            )}
+          </span>
+        </summary>
+        <div className={s.calculation}>{children}</div>
+      </details>
+    </section>
+  );
+}
 function Valuation({
   item,
   p,
   comparison,
   loading,
   modified,
+  widened,
 }: {
   item: Parsed;
   p: Panel;
   comparison?: Comparison;
   loading: boolean;
   modified: boolean;
+  widened: boolean;
 }) {
   const { book, estimate, settings } = p;
   const market = comparison?.estimate;
@@ -227,52 +272,69 @@ function Valuation({
     const reference = estimate
       ? "StashSage"
       : (unique?.label ?? "Базовая цена");
-    const range = market.low !== market.high;
     return (
-      <section className={s.value} aria-live="polite">
-        <div className={s.market}>
+      <Estimate
+        amount={<Price price={adjusted} />}
+        range={
+          market.low === market.high ? (
+            price(market.low)
+          ) : (
+            <>
+              {price(market.low)} – {price(market.high)}
+            </>
+          )
+        }
+        rating={reliability(market, widened)}
+      >
+        <div>
           PoE2 Trade ·{" "}
           {market.adjusted
             ? "С поправкой на характеристики"
             : "Медиана предложений"}
-          <strong>
-            ≈ <Price price={adjusted} />
-          </strong>
           {(raw?.amount !== adjusted?.amount ||
             raw?.currency !== adjusted?.currency) && (
-            <span className={s.raw}>
+            <small>
               Медиана без поправки <Price price={raw} />
-            </span>
+            </small>
           )}
         </div>
         {sample}
-        {(range || value != null) && (
+        {value != null && (
           <small>
-            {range && (
-              <>
-                {price(market.low)} – {price(market.high)}
-              </>
-            )}
-            {range && value != null && " · "}
-            {value != null && (
-              <>
-                {reference} ≈ {price(value)}
-              </>
-            )}
+            {reference} ≈ {price(value)}
           </small>
         )}
-      </section>
+        <small>
+          Надёжность зависит от числа аналогов и разброса цен.
+          {widened && " Поиск расширен."}
+        </small>
+      </Estimate>
+    );
+  }
+  if (estimate && value) {
+    return (
+      <Estimate
+        amount={price(value)}
+        range={
+          <>
+            {estimate.Low === 0 ? "0" : price(estimate.Low)} –{" "}
+            {estimate.High ? price(estimate.High) : "∞"}
+          </>
+        }
+      >
+        Прогноз StashSage · Аналогов {estimate.Count}
+        {estimate.Median ? <> · Медиана {price(estimate.Median)}</> : null}
+        {sample}
+      </Estimate>
     );
   }
   return (
     <section className={s.value}>
       <div>
         {item.count > 1 ? item.count + " × " : ""}
-        {estimate
-          ? "Прогноз StashSage"
-          : item.rarity === "Unique"
-            ? (unique?.label ?? "Базовая цена без учёта роллов")
-            : "Стоимость предмета"}
+        {item.rarity === "Unique"
+          ? (unique?.label ?? "Базовая цена без учёта роллов")
+          : "Стоимость предмета"}
       </div>
       <strong>
         {value ? (
@@ -286,30 +348,21 @@ function Valuation({
         )}
       </strong>
       {sample}
-      {estimate ? (
-        <small>
-          Диапазон модели {estimate.Low === 0 ? "0" : price(estimate.Low)} –{" "}
-          {estimate.High ? price(estimate.High) : "∞"} · Аналогов{" "}
-          {estimate.Count}
-          {estimate.Median ? <> · Медиана {price(estimate.Median)}</> : null}
-        </small>
-      ) : (
-        <small>
-          {loading
-            ? "Ищу предложения на PoE2 Trade…"
-            : value && book
-              ? age(book)
-              : comparison?.offers.length
-                ? "Нет подходящих аналогов для расчёта"
-                : modified
-                  ? "Нажмите «Найти аналоги» для пересчёта"
-                  : p.predictionError ||
-                    p.issue ||
-                    (!book
-                      ? "Загрузка цен…"
-                      : "Сравните предложения по фильтрам")}
-        </small>
-      )}
+      <small>
+        {loading
+          ? "Ищу предложения на PoE2 Trade…"
+          : value && book
+            ? age(book)
+            : comparison?.offers.length
+              ? "Нет подходящих аналогов для расчёта"
+              : modified
+                ? "Нажмите «Найти аналоги» для пересчёта"
+                : p.predictionError ||
+                  p.issue ||
+                  (!book
+                    ? "Загрузка цен…"
+                    : "Сравните предложения по фильтрам")}
+      </small>
     </section>
   );
 }
@@ -476,6 +529,7 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
         comparison={comparison}
         loading={loading}
         modified={auto && !submitted}
+        widened={dropped >= 0}
       />
       {comparison && (
         <Offers
