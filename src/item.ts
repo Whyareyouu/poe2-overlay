@@ -12,6 +12,7 @@ import {
   statNumber as num,
   rollRange,
 } from "./item-text.mts";
+import type { TradeStatus } from "./model.ts";
 export { plainText };
 export type Filter = {
   label: string;
@@ -29,6 +30,7 @@ export type Filter = {
   detail?: string;
   variant?: string;
   sumIds?: string[];
+  weightedSum?: boolean;
   affixKey?: string;
   template?: string;
 };
@@ -105,10 +107,12 @@ export function modifier(line: string, tag: string): Filter {
     /([+-]?\d+(?:\.\d+)?)\(([+-]?\d+(?:\.\d+)?)-([+-]?\d+(?:\.\d+)?)\)/,
   );
   const stripped = line.replace(rollRange, "");
-  let label = withoutSource(stripped).replace(
-    /^Bow Attacks fire an additional Arrow$/i,
-    "Bow Attacks fire 1 additional Arrows",
-  );
+  let label = withoutSource(stripped)
+    .replace(
+      /^Bow Attacks fire an additional Arrow$/i,
+      "Bow Attacks fire 1 additional Arrows",
+    )
+    .replace(/^Has (\d+) Charm Slots$/i, "Has $1 Charm Slot");
   const neg = /^(Lose |.*\breduced )/i.test(label);
   if (neg)
     label = label
@@ -372,6 +376,17 @@ export function parseDescription(text: string) {
     Number(input.match(/(?:Waystone|Map) Tier: (\d+)/)?.[1]),
     true,
   );
+  const tabletUses = Number(input.match(/^Uses Remaining: (\d+)/m)?.[1]);
+  if (Number.isFinite(tabletUses) && tabletUses > 0) {
+    filters.push({
+      group: "stat",
+      tag: "pseudo",
+      id: "pseudo.pseudo_number_of_uses_remaining",
+      label: `Uses Remaining · ${tabletUses}`,
+      min: tabletUses,
+      enabled: true,
+    });
+  }
   const eq = "equipment_filters";
   if (item.sockets && rarity === "Gem")
     field("misc_filters", "gem_sockets", "Gem Sockets", item.sockets, true);
@@ -400,6 +415,7 @@ export function parseDescription(text: string) {
     ],
   ] as const)
     field(eq, id, label, v, true);
+  let hasFracturedMod = false;
   if (item.identified && rarity !== "Gem" && !uncut) {
     const known = new Set(item.affixes);
     let header: ReturnType<typeof modHeader> | undefined;
@@ -427,7 +443,7 @@ export function parseDescription(text: string) {
       if (
         !line ||
         line.startsWith("(") ||
-        /^(-{3}|Note:|Item |Rarity:|Stack Size:|Corrupted$|Mirrored$|Quality:|Requirements:|Sockets:|Waystone Tier:)/.test(
+        /^(-{3}|Note:|Item |Rarity:|Stack Size:|Corrupted$|Mirrored$|Sanctified$|Fractured Item$|Uses Remaining:|Quality:|Requirements:|Sockets:|Waystone Tier:)/.test(
           line,
         )
       )
@@ -440,6 +456,7 @@ export function parseDescription(text: string) {
           ? "skill"
           : (header?.tag ?? "explicit"));
       if (names.includes(line)) continue;
+      if (tag === "fractured") hasFracturedMod = true;
       const f = modifier(line, tag);
       f.tiers = header?.tiers?.slice();
       // Trade may merge identical lines. Keep their physical origin for crafting.
@@ -466,7 +483,7 @@ export function parseDescription(text: string) {
     }
     filters.push(
       ...mergeAffixes(mods),
-      ...totals(mods),
+      ...totals(mods, { localEs: item.stats.energyShield != null }),
       ...modCounts(mods, rarity, input),
     );
   }
@@ -477,6 +494,10 @@ export function parseDescription(text: string) {
       item.corrupted ? "Corrupted" : "Not Corrupted",
       String(!!item.corrupted),
     );
+  if (/^Fractured Item$/m.test(input) || hasFracturedMod)
+    option("misc_filters", "fractured_item", "Fractured", "true");
+  if (/^Sanctified$/m.test(input))
+    option("misc_filters", "sanctified", "Sanctified", "true");
   if (!item.identified)
     option("misc_filters", "identified", "Unidentified", "false");
   if (item.mirrored) option("misc_filters", "mirrored", "Mirrored", "true");
@@ -499,7 +520,10 @@ export function loosen(filters: Filter[], broad: boolean) {
       f.id === "ilvl" ||
       f.id === "gem_level" ||
       f.id === "gem_sockets" ||
-      /\bto Level of |^Bow Attacks fire /i.test(f.label) ||
+      f.template === "has # charm slot" ||
+      /\bto Level of |^Bow Attacks fire |\bto (?:all )?maximum (?:fire |cold |lightning |chaos )?resistances?\b/i.test(
+        f.label,
+      ) ||
       f.id === "rune_sockets" ||
       f.id === "map_tier" ||
       f.id.startsWith("pseudo.pseudo_number_of_")
@@ -514,12 +538,15 @@ export function loosen(filters: Filter[], broad: boolean) {
     };
   });
 }
-export function tradeQuery(filters: Filter[]) {
+export function tradeQuery(
+  filters: Filter[],
+  status: TradeStatus = "available",
+) {
   const grouped: Record<string, { filters: Record<string, unknown> }> = {};
   const mods: object[] = [];
   const groups: object[] = [{ type: "and", filters: mods }];
   const query: Record<string, unknown> = {
-    status: { option: "available" },
+    status: { option: status },
     filters: grouped,
     stats: groups,
   };
@@ -537,31 +564,49 @@ export function tradeQuery(filters: Filter[]) {
         : { min: f.min, max: f.max };
     const aliases = f.sumIds ?? (f.variant ? f.alternatives : undefined);
     if (aliases?.length) {
-      // Different bases use mutually exclusive IDs. Across several sources
-      // request candidates, then check the actual sum in compare().
+      // Multi-source sums and combined flat attack stats use Trade's native
+      // weighted sum so the server filters the real total instead of guessing.
       const sources = new Set(aliases.map((id) => id.split(".")[0])).size;
-      const limit =
-        sources > 1
-          ? { min: f.min != null && f.min > 0 ? f.min / sources : undefined }
-          : value;
-      groups.push({
-        type: "count",
-        value: { min: 1 },
-        filters: aliases.map((id) => ({ id, value: limit, disabled: false })),
-      });
+      if ((f.weightedSum || sources > 1) && (f.min != null || f.max != null)) {
+        groups.push({
+          type: "weight",
+          value: { min: f.min, max: f.max },
+          filters: aliases.map((id) => ({
+            id,
+            value: { weight: 1 },
+            disabled: false,
+          })),
+        });
+      } else {
+        groups.push({
+          type: "count",
+          value: { min: 1 },
+          filters: aliases.map((id) => ({ id, value, disabled: false })),
+        });
+      }
     } else if (f.group === "stat")
       mods.push({ id: f.id, value, disabled: false });
     else (grouped[f.group] ??= { filters: {} }).filters[f.id] = value;
   }
-  grouped.trade_filters = { filters: { collapse: { option: "true" } } };
+  grouped.trade_filters = {
+    filters: {
+      collapse: { option: "true" },
+      sale_type: { option: "priced" },
+    },
+  };
   return { query, sort: { price: "asc" } };
 }
-export function tradeURL(filters: Filter[], league: string, id?: string) {
+export function tradeURL(
+  filters: Filter[],
+  league: string,
+  id?: string,
+  status: TradeStatus = "available",
+) {
   return (
     "https://www.pathofexile.com/trade2/search/poe2/" +
     encodeURIComponent(league) +
     (id
       ? "/" + encodeURIComponent(id)
-      : "?q=" + encodeURIComponent(JSON.stringify(tradeQuery(filters))))
+      : "?q=" + encodeURIComponent(JSON.stringify(tradeQuery(filters, status))))
   );
 }

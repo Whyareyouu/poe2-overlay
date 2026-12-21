@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { parse, tradeQuery, type Filter } from "../src/item";
-import { compare, similar, wider } from "../src/listings";
+import { compare, loosenActive, similar, wider } from "../src/listings";
 import { editFilter } from "../src/totals";
 
 function rare(slot: string, base: string, mods: string, properties = "") {
@@ -260,4 +260,164 @@ Corrupted`);
     type: "Acrid Wand",
     filters: { misc_filters: { filters: { corrupted: { option: "true" } } } },
   });
+});
+
+test("dead stats never beat real PoE 2 combat stats, and caster weapons ignore melee DPS", () => {
+  const wand = rare(
+    "Wands",
+    "Siphoning Wand",
+    `{ Prefix Modifier (Tier: 1) }
+25% increased Light Radius
+{ Suffix Modifier (Tier: 1) }
+Gain 12 Life per enemy killed
+{ Prefix Modifier (Tier: 3) }
+Gain 22% of Damage as Extra Cold Damage
+{ Suffix Modifier (Tier: 3) }
+60% increased Critical Hit Chance for Spells
+{ Suffix Modifier (Tier: 4) }
+35% increased Mana Regeneration Rate
+{ Prefix Modifier (Tier: 2) }
++4 to Level of all Cold Skills`,
+    "Physical Damage: 12-24\nAttacks per Second: 1.40\n--------\n",
+  );
+  const rows = similar(wand.filters, false);
+  const selected = active(rows);
+  expect(selected).not.toHaveProperty("dps");
+  expect(selected).not.toHaveProperty("pdps");
+  expect(selected).toHaveProperty("explicit.stat_1078455967", 4);
+  expect(selected).toHaveProperty("explicit.stat_2505884597", 22);
+  expect(selected).toHaveProperty("explicit.stat_737908626", 60);
+  expect(
+    rows.some(
+      (f) =>
+        f.enabled &&
+        /Light Radius|Life per enemy killed/i.test(f.label),
+    ),
+  ).toBe(false);
+});
+
+test("sceptres prioritize Spirit and Allies in your Presence, belts prioritize 2+ Charm Slots", () => {
+  const sceptre = rare(
+    "Sceptres",
+    "Rattling Sceptre",
+    `Allies in your Presence deal 42% increased Damage
++3 to Level of all Minion Skills
+40% increased Spirit
+20% increased Light Radius`,
+    "Spirit: 140 (augmented)\n--------\n",
+  );
+  const sRows = similar(sceptre.filters, false);
+  expect(active(sRows)).toMatchObject({
+    spirit: 140,
+    "explicit.stat_1798257884": 42,
+  });
+  expect(
+    sRows.some((f) => f.enabled && f.label.includes("Minion Skills")),
+  ).toBe(true);
+
+  const belt = rare(
+    "Belts",
+    "Fine Belt",
+    `Has 2 Charm Slots
++110 to maximum Life
++35% to Fire Resistance
++12 to Dexterity`,
+  );
+  const bRows = similar(belt.filters, false);
+  expect(active(bRows)).toEqual({
+    "sum:Has # Charm Slot": 2,
+    "pseudo.pseudo_total_life": 110,
+    "pseudo.pseudo_total_elemental_resistance": 35,
+  });
+});
+
+test("amulets score global ES totals and multi-element attack rings use weighted sum across elements", () => {
+  const amulet = rare(
+    "Amulets",
+    "Stellar Amulet",
+    `+50 to Spirit
+42% increased maximum Energy Shield
++45 to maximum Energy Shield
++20 to Strength`,
+  );
+  const aRows = similar(amulet.filters, false);
+  expect(active(aRows)).toMatchObject({
+    "sum:# to Spirit": 50,
+    "pseudo.pseudo_increased_energy_shield": 42,
+    "pseudo.pseudo_total_energy_shield": 45,
+  });
+
+  const ring = rare(
+    "Rings",
+    "Breach Ring",
+    `Adds 14 to 24 Fire damage to Attacks
+Adds 8 to 32 Lightning damage to Attacks
++100 to maximum Life
++35% to Cold Resistance`,
+  );
+  const rRows = similar(ring.filters, false);
+  expect(active(rRows)).toMatchObject({
+    "sum:flat_attack_damage": 39,
+    "pseudo.pseudo_total_life": 100,
+    "pseudo.pseudo_total_elemental_resistance": 35,
+  });
+  const q = tradeQuery(rRows);
+  expect(q.query.stats).toContainEqual(
+    expect.objectContaining({
+      type: "weight",
+      value: { min: 39, max: undefined },
+    }),
+  );
+  // Compare against a listing that reaches the same 39 flat attack total via Physical + Cold.
+  const cmp = compare(
+    {
+      id: "ring",
+      at: 1,
+      listings: [
+        {
+          listing: { price: { amount: 45, currency: "exalted" } },
+          item: {
+            explicitMods: [
+              "Adds 16 to 24 Physical Damage to Attacks",
+              "Adds 14 to 24 Cold damage to Attacks",
+              "+100 to maximum Life",
+              "+35% to Fire Resistance",
+            ],
+          },
+        },
+      ],
+    },
+    ring,
+    rRows,
+  );
+  expect(cmp.estimate).toMatchObject({ value: 45, count: 1 });
+  expect(cmp.offers[0].delta).toBe(0);
+});
+
+test("fractured crafting bases preserve the fractured modifier and soft relaxation preserves all stats", () => {
+  const boots = rare(
+    "Boots",
+    "Bulwark Greaves",
+    `35% increased Movement Speed (fractured)
++100 to maximum Life
++35% to Fire Resistance
+--------
+Fractured Item`,
+  );
+  const rows = similar(boots.filters, false);
+  expect(rows.some((f) => f.enabled && f.tag === "fractured")).toBe(true);
+  expect(
+    rows.find((f) => f.id === "fractured_item")?.enabled,
+  ).toBe(true);
+
+  const soft = loosenActive(rows, boots.filters)!;
+  expect(soft).toBeDefined();
+  expect(soft.filter((f) => f.enabled && f.group === "stat")).toHaveLength(
+    rows.filter((f) => f.enabled && f.group === "stat").length,
+  );
+  expect(
+    soft.find((f) => f.id === "pseudo.pseudo_total_life")?.min,
+  ).toBe(90);
+  // Applying loosenActive again on already-loosened filters returns undefined.
+  expect(loosenActive(soft, boots.filters)).toBeUndefined();
 });

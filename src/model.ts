@@ -6,6 +6,7 @@ export type Bounds = {
   MouseX: number;
   MouseY: number;
 };
+export type TradeStatus = "available" | "securable" | "online";
 export const defaults = {
   item: "Alt+E",
   advancedCopy: true,
@@ -13,6 +14,7 @@ export const defaults = {
   craft: "Alt+C",
   league: "",
   currency: "Auto",
+  tradeStatus: "available" as TradeStatus,
   scale: 1,
   opacity: 0.97,
   floor: 0,

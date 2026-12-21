@@ -7,11 +7,13 @@ import {
   type Parsed,
 } from "./item";
 import type { Book } from "./price";
+import { loosenActive, priorityFor, similar, wider } from "./search";
 import { totals } from "./totals";
-export { similar, wider } from "./search";
+export { loosenActive, similar, wider };
 
 type Mod =
-  string | { description: string; hash?: string; mods?: { tier?: string }[] };
+  | string
+  | { description: string; hash?: string; mods?: { tier?: string }[] };
 type TradeItem = {
   ilvl?: number;
   name?: string;
@@ -46,20 +48,45 @@ export type TradeResult = {
 };
 
 const mainStats = ["dps", "es", "ar", "ev", "block", "spirit"];
+const STALE_MS = 7 * 24 * 60 * 60 * 1000;
 const currencies: Record<string, string> = {
+  exalted: "Exalted Orb",
+  "exalted-orb": "Exalted Orb",
+  chaos: "Chaos Orb",
+  "chaos-orb": "Chaos Orb",
+  divine: "Divine Orb",
+  "divine-orb": "Divine Orb",
   vaal: "Vaal Orb",
+  "vaal-orb": "Vaal Orb",
   regal: "Regal Orb",
+  "regal-orb": "Regal Orb",
   alch: "Orb of Alchemy",
+  "orb-of-alchemy": "Orb of Alchemy",
   annul: "Orb of Annulment",
+  "orb-of-annulment": "Orb of Annulment",
   aug: "Orb of Augmentation",
+  "orb-of-augmentation": "Orb of Augmentation",
   transmute: "Orb of Transmutation",
+  "orb-of-transmutation": "Orb of Transmutation",
+  chance: "Orb of Chance",
+  "orb-of-chance": "Orb of Chance",
+  artificer: "Artificer's Orb",
+  "artificers-orb": "Artificer's Orb",
+  gcp: "Gemcutter's Prism",
+  "gemcutters-prism": "Gemcutter's Prism",
+  "fracturing-orb": "Fracturing Orb",
+  "lesser-jewellers-orb": "Lesser Jeweller's Orb",
+  "greater-jewellers-orb": "Greater Jeweller's Orb",
+  "perfect-jewellers-orb": "Perfect Jeweller's Orb",
   mirror: "Mirror of Kalandra",
+  "mirror-of-kalandra": "Mirror of Kalandra",
+  "mirror-shard": "Mirror Shard",
 };
 function inExalts(amount: number, currency: string, book?: Book) {
-  if (currency === "exalted") return amount;
+  if (currency === "exalted" || currency === "exalted-orb") return amount;
   if (!book) return;
   const rate =
-    book.Rates[currency] / book.Rates.exalted ||
+    (book.Rates.exalted > 0 ? book.Rates[currency] / book.Rates.exalted : 0) ||
     book.Prices[currencies[currency]];
   if (rate > 0 && Number.isFinite(rate)) return amount * rate;
 }
@@ -151,13 +178,20 @@ function stats(item: TradeItem) {
     if (f.tiers?.length) tiers.set(lines.length, f.tiers);
     lines.push(f.label);
   }
-  for (const f of totals(modsForTotals)) values.set(f.id, f.min!);
+  for (const f of totals(modsForTotals, { localEs: values.has("es") }))
+    values.set(f.id, f.min!);
   return { values, lines, tiers };
 }
 
 function median(sorted: number[]) {
   const mid = Math.floor(sorted.length / 2);
   return (sorted[mid] + sorted[sorted.length - 1 - mid]) / 2;
+}
+
+function adjustedPrice(ex: number, delta?: number) {
+  // Cap the effect of unusually large rolls. At -10% a 20 ex ask implies ~27 ex.
+  const factor = Math.min(1.5, Math.max(0.65, (1 - (delta ?? 0)) ** 3));
+  return ex * factor;
 }
 
 export function compare(
@@ -167,6 +201,7 @@ export function compare(
   book?: Book,
   closest = false,
 ) {
+  const priority = priorityFor(item.filters);
   const targets = rows.flatMap((f, i) => {
     const n = item.filters[i].min;
     return f.enabled &&
@@ -174,10 +209,11 @@ export function compare(
       !(f.tag === "pseudo" && !f.parts) &&
       (f.group === "stat" ||
         (f.group === "equipment_filters" && f.id !== "rune_sockets"))
-      ? [{ filter: f, n }]
+      ? [{ filter: f, n, weight: Math.max(25, priority(item.filters[i])) }]
       : [];
   });
   const combined = rows.filter((f) => f.enabled && f.sumIds);
+  const now = result.at > 1e11 ? result.at : Date.now();
   const offers = [];
   for (const entry of result.listings) {
     const price = entry?.listing?.price;
@@ -190,10 +226,25 @@ export function compare(
     )
       continue;
     const { values, lines, tiers } = stats(entry.item);
-    // Prefer the summed line. A Trade hash can still identify a modifier
-    // when the listing description doesn't match the local stat catalog.
-    const valueFor = (f: Filter) =>
-      (f.affixKey ? values.get(f.affixKey) : undefined) ?? values.get(f.id);
+    // Prefer the summed line or weighted group sum. A Trade hash can still
+    // identify a modifier when the listing description differs locally.
+    const valueFor = (f: Filter) => {
+      if (f.weightedSum && f.sumIds?.length) {
+        let sum = 0;
+        let found = false;
+        for (const id of f.sumIds) {
+          const v = values.get(id);
+          if (v != null) {
+            sum += v;
+            found = true;
+          }
+        }
+        return found ? sum : undefined;
+      }
+      return (
+        (f.affixKey ? values.get(f.affixKey) : undefined) ?? values.get(f.id)
+      );
+    };
     if (
       combined.some((f) => {
         const n = valueFor(f);
@@ -205,14 +256,17 @@ export function compare(
       continue;
     const missing: string[] = [];
     let difference = 0;
-    let distance = 0;
-    for (const { filter, n } of targets) {
+    let weightedDistance = 0;
+    let totalWeight = 0;
+    for (const { filter, n, weight } of targets) {
       const other = valueFor(filter);
       if (other == null) missing.push(filter.label);
       else {
-        const change = (other - n) / Math.abs(n);
+        const rawChange = (other - n) / Math.abs(n);
+        const change = Math.max(-0.5, Math.min(0.6, rawChange));
         difference += change;
-        distance += Math.abs(change);
+        weightedDistance += Math.abs(rawChange) * weight;
+        totalWeight += weight;
       }
     }
     const delta =
@@ -225,13 +279,18 @@ export function compare(
     else if (!ex) excluded = "Нет курса для " + price.currency;
     else if (item.count !== 1)
       excluded = "Оценка доступна для единичных предметов";
+    const indexedTs = entry.listing.indexed
+      ? Date.parse(entry.listing.indexed)
+      : NaN;
+    const stale = Number.isFinite(indexedTs) && now - indexedTs > STALE_MS;
     offers.push({
       price,
       delta,
       ex,
-      distance: targets.length ? distance / targets.length : 0,
+      distance: totalWeight ? weightedDistance / totalWeight : 0,
       matched: targets.length - missing.length,
       excluded,
+      stale,
       lines,
       tiers,
       quality: values.get("quality"),
@@ -245,8 +304,8 @@ export function compare(
     });
   }
   if (closest && targets.length) {
-    // Signed differences cancel each other. Use absolute differences for
-    // similarity and retain price order for ties and manual searches.
+    // Signed differences cancel each other. Rank by priority-weighted absolute
+    // distance while retaining price order for ties and manual searches.
     offers.sort(
       (a, b) =>
         Number(!!a.excluded) - Number(!!b.excluded) ||
@@ -261,14 +320,50 @@ export function compare(
           offer.excluded = "Есть пять более близких аналогов";
     }
   }
+  // Robust log-price outlier rejection (modified Z-score via MAD) to strip
+  // price-fixing bait on the low end and troll listings on the high end.
+  let outliers = 0;
+  const usable = offers.filter((o) => !o.excluded && o.ex);
+  if (usable.length >= 5) {
+    const scored = usable.map((offer) => {
+      const adj = adjustedPrice(offer.ex!, offer.delta);
+      return { offer, adj, log: Math.log(adj) };
+    });
+    const sortedLogs = scored.map((s) => s.log).sort((a, b) => a - b);
+    const medLog = median(sortedLogs);
+    const medPrice = Math.exp(medLog);
+    const absDevs = sortedLogs
+      .map((x) => Math.abs(x - medLog))
+      .sort((a, b) => a - b);
+    const mad = Math.max(median(absDevs), 0.12);
+    const flagged = scored
+      .map((s) => ({
+        ...s,
+        z: (0.6745 * (s.log - medLog)) / mad,
+      }))
+      .filter(
+        (s) =>
+          (s.z < -3 && s.adj < medPrice * 0.35) ||
+          (s.z > 3.5 && s.adj > medPrice * 3.5),
+      )
+      .sort((a, b) => Math.abs(b.z) - Math.abs(a.z))
+      .slice(0, Math.floor((usable.length - 3) / 2));
+    for (const f of flagged) {
+      f.offer.excluded =
+        f.z < 0
+          ? "Аномально низкая цена (возможен прайсфикс)"
+          : "Аномально высокая цена";
+      outliers++;
+    }
+  }
   const prices: number[] = [];
   const rawPrices: number[] = [];
-  for (const { excluded, ex, delta } of offers) {
+  let staleCount = 0;
+  for (const { excluded, ex, delta, stale } of offers) {
     if (excluded || !ex) continue;
-    // Cap the effect of unusually large rolls. At -10% a 20 ex ask implies ~27 ex.
-    const factor = Math.min(1.5, Math.max(0.65, (1 - (delta ?? 0)) ** 3));
     rawPrices.push(ex);
-    prices.push(ex * factor);
+    prices.push(adjustedPrice(ex, delta));
+    if (stale) staleCount++;
   }
   prices.sort((a, b) => a - b);
   rawPrices.sort((a, b) => a - b);
@@ -280,6 +375,8 @@ export function compare(
         high: prices[prices.length - 1 - Math.floor(prices.length / 4)],
         count: prices.length,
         adjusted: targets.length > 0,
+        outliers,
+        stale: staleCount,
       }
     : undefined;
   return {
@@ -299,11 +396,24 @@ export function reliability(
     low,
     high,
     value,
-  }: { count: number; low: number; high: number; value: number },
+    stale = 0,
+  }: {
+    count: number;
+    low: number;
+    high: number;
+    value: number;
+    stale?: number;
+  },
   widened: boolean,
 ) {
   const spread = (high - low) / value;
   if (count < 4 || spread > 1) return "low";
-  if (!widened && count >= 8 && spread <= 0.35) return "high";
+  if (
+    !widened &&
+    count >= 8 &&
+    spread <= 0.35 &&
+    stale / count < 0.75
+  )
+    return "high";
   return "medium";
 }

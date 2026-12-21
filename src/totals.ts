@@ -4,6 +4,16 @@ import type { Filter } from "./item";
 const elements = ["fire", "cold", "lightning"];
 const attributes = ["strength", "dexterity", "intelligence"];
 const resistances = [...elements, "chaos"];
+const attackElements = ["physical", "fire", "cold", "lightning"];
+const flatAttackIds = stats
+  .filter(
+    (s) =>
+      /^(explicit|fractured|desecrated)\./.test(s.id) &&
+      /^adds # to # (physical|fire|cold|lightning) damage to attacks$/i.test(
+        s.text.replace(/\+#/g, "#"),
+      ),
+  )
+  .map((s) => s.id);
 const pseudo = new Map(
   stats.filter((s) => s.id.startsWith("pseudo.")).map((s) => [s.id, s.text]),
 );
@@ -15,7 +25,14 @@ export function partsFor(template: string): string[] | undefined {
   if (template === "# to all attributes") return attributes;
   if (template === "# to maximum life") return ["life"];
   if (template === "# to maximum mana") return ["mana"];
+  if (template === "# to maximum energy shield") return ["energy_shield"];
+  if (template === "#% increased maximum energy shield")
+    return ["energy_shield_pct"];
   if (template === "#% increased movement speed") return ["movement"];
+  const flatAttack = template.match(
+    /^adds # to # (physical|fire|cold|lightning) damage to attacks$/,
+  );
+  if (flatAttack) return ["attack_" + flatAttack[1]];
   const res = template.match(/^#% to (.+) resistances?$/);
   if (res) {
     const parts = res[1].split(" and ");
@@ -37,7 +54,10 @@ export function sumParts(mods: Pick<Filter, "parts" | "min">[]) {
   return sums;
 }
 
-export function totals(mods: Filter[]): Filter[] {
+export function totals(
+  mods: Filter[],
+  options: { localEs?: boolean } = {},
+): Filter[] {
   const sums = sumParts(mods);
   const result: Filter[] = [];
   function tiersFor(sources: Filter[]) {
@@ -64,11 +84,37 @@ export function totals(mods: Filter[]): Filter[] {
       enabled: true,
     });
   }
-  function total(key: string, parts: string[]) {
+  const flatAttackSources = mods.filter(
+    (f) =>
+      isAffix(f.tag) &&
+      f.min != null &&
+      f.min > 0 &&
+      f.parts?.some((p) => p.startsWith("attack_")),
+  );
+  if (flatAttackSources.length >= 2 && flatAttackIds.length) {
+    const min = Number(
+      flatAttackSources.reduce((sum, f) => sum + f.min!, 0).toFixed(2),
+    );
+    result.push({
+      group: "stat",
+      tag: "pseudo",
+      id: "sum:flat_attack_damage",
+      sumIds: flatAttackIds,
+      weightedSum: true,
+      template: "adds # to # attack damage",
+      parts: attackElements.map((e) => "attack_" + e),
+      min,
+      tiers: tiersFor(flatAttackSources),
+      label: `Σ +${min} к урону атак`,
+      enabled: false,
+    });
+  }
+  function total(key: string, parts: string[], idOverride?: string) {
     const id =
-      key === "movement"
+      idOverride ??
+      (key === "movement"
         ? "pseudo.pseudo_increased_movement_speed"
-        : "pseudo.pseudo_total_" + key;
+        : "pseudo.pseudo_total_" + key);
     const template = pseudo.get(id);
     const min = parts.reduce((sum, part) => sum + (sums.get(part) ?? 0), 0);
     if (!template || !min) return;
@@ -94,6 +140,14 @@ export function totals(mods: Filter[]): Filter[] {
     total("resistance", resistances);
   total("life", ["life"]);
   total("mana", ["mana"]);
+  if (!options.localEs) {
+    total("energy_shield", ["energy_shield"]);
+    total(
+      "energy_shield_pct",
+      ["energy_shield_pct"],
+      "pseudo.pseudo_increased_energy_shield",
+    );
+  }
   total("movement", ["movement"]);
   return result;
 }

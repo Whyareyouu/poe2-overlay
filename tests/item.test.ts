@@ -1,5 +1,5 @@
 import { test, expect } from "vitest";
-import { parse, tradeURL, loosen } from "../src/item";
+import { parse, tradeQuery, tradeURL, loosen } from "../src/item";
 const wand = `Item Class: Wands
 Rarity: Unique
 Cursecarver
@@ -76,4 +76,61 @@ test("stack and map", () => {
       "Item Class: Waystones\nRarity: Normal\nWaystone (Tier 11)\n--------\nWaystone Tier: 11",
     ).filters.find((f) => f.id === "map_tier")?.min,
   ).toBe(11);
+});
+test("charm slots, fractured, sanctified, tablet uses, priced and instant buyout status", () => {
+  const belt = parse(`Item Class: Belts
+Rarity: Rare
+Storm Clasp
+Fine Belt
+--------
+Item Level: 82
+--------
+Has 2 Charm Slots
++80 to maximum Life (fractured)
+--------
+Fractured Item
+Sanctified`);
+  const charm = belt.filters.find((f) => f.id === "sum:Has # Charm Slot");
+  expect(charm).toMatchObject({ min: 2, enabled: true });
+  expect(loosen(belt.filters, true).find((f) => f.id === charm?.id)?.min).toBe(
+    2,
+  );
+  const q = tradeQuery(belt.filters, "securable").query;
+  expect(q.status).toEqual({ option: "securable" });
+  expect(q.filters).toMatchObject({
+    misc_filters: {
+      filters: {
+        fractured_item: { option: "true" },
+        sanctified: { option: "true" },
+      },
+    },
+    trade_filters: {
+      filters: {
+        collapse: { option: "true" },
+        sale_type: { option: "priced" },
+      },
+    },
+  });
+  expect(
+    JSON.parse(
+      new URL(tradeURL(belt.filters, "Standard", undefined, "securable"))
+        .searchParams.get("q")!,
+    ).query.status,
+  ).toEqual({ option: "securable" });
+  const tablet = parse(`Item Class: Tablets
+Rarity: Magic
+Breach Precursor Tablet
+--------
+Uses Remaining: 7
+--------
+Item Level: 80
+--------
+7% increased Quantity of Items found in your Maps`);
+  const uses = tablet.filters.find(
+    (f) => f.id === "pseudo.pseudo_number_of_uses_remaining",
+  );
+  expect(uses).toMatchObject({ min: 7, enabled: true });
+  expect(loosen(tablet.filters, true).find((f) => f.id === uses?.id)?.min).toBe(
+    7,
+  );
 });

@@ -19,6 +19,7 @@ import {
 } from "./item";
 import {
   similar,
+  loosenActive,
   wider,
   compare,
   reliability,
@@ -291,6 +292,7 @@ function Valuation({
           {market.adjusted
             ? "С поправкой на характеристики"
             : "Медиана предложений"}
+          {settings.tradeStatus === "securable" && " · Мгновенный выкуп"}
           {(raw?.amount !== adjusted?.amount ||
             raw?.currency !== adjusted?.currency) && (
             <small>
@@ -299,6 +301,16 @@ function Valuation({
           )}
         </div>
         {sample}
+        {(market.outliers > 0 || market.stale > 0) && (
+          <small>
+            {[
+              market.outliers > 0 && `Отброшено аномалий: ${market.outliers}`,
+              market.stale > 0 && `Старше 7 д: ${market.stale}`,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </small>
+        )}
         {value != null && (
           <small>
             {reference} ≈ {price(value)}
@@ -377,6 +389,7 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
     auto ? similar(item.filters, broad) : item.filters,
   );
   const [custom, setCustom] = useState(false);
+  const [autoBroadened, setAutoBroadened] = useState(false);
   const [showTotals, setShowTotals] = useState(true);
   const firstTotal = rows.findIndex((f) => f.tag === "pseudo");
   const combined = rows.filter((f) => f.tag === "pseudo");
@@ -391,12 +404,17 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
   const [loading, pending] = useState(false);
   const [error, warn] = useState("");
   const league = p.book?.League || p.settings.league;
+  const tradeStatus = p.settings.tradeStatus;
   useEffect(() => {
     if (!league || !submitted) return;
     let active = true;
     pending(true);
     const search = (filters: Filter[]) =>
-      window.lens.listings(p.revision!, league, tradeQuery(filters));
+      window.lens.listings(
+        p.revision!,
+        league,
+        tradeQuery(filters, tradeStatus),
+      );
     async function run({ filters, automatic }: NonNullable<typeof submitted>) {
       try {
         const data = await search(filters);
@@ -407,14 +425,57 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
         const first = compare(data, item, filters);
         if (first.offers.some((o) => o.matched === first.targetCount))
           return receive(data);
-        const fallback = wider(filters);
-        if (!fallback) return receive(data);
-        if (first.offers.length) receive(data);
-        const expanded = await search(fallback);
+        let baseFilters = filters;
+        let baseData = data;
+        let baseCmp = first;
+        let loosened = false;
+        // When exact thresholds return zero results, widen numeric bounds by
+        // 10% first so all defining stats stay intact before dropping a mod.
+        if (!first.offers.length) {
+          const soft = loosenActive(filters, item.filters);
+          if (soft) {
+            const softData = await search(soft);
+            if (!active) return;
+            const softCmp = compare(softData, item, soft);
+            if (softCmp.offers.some((o) => o.matched === softCmp.targetCount)) {
+              setBroad(true);
+              setAutoBroadened(true);
+              set(soft);
+              setCustom(true);
+              return receive(softData);
+            }
+            baseFilters = soft;
+            baseData = softData;
+            baseCmp = softCmp;
+            loosened = true;
+          }
+        }
+        const fallback = wider(baseFilters);
+        if (!fallback) {
+          if (loosened) {
+            setBroad(true);
+            setAutoBroadened(true);
+            set(baseFilters);
+            setCustom(true);
+          }
+          return receive(baseData);
+        }
+        if (baseCmp.offers.length) receive(baseData);
+        let expanded: TradeResult;
+        try {
+          expanded = await search(fallback);
+        } catch (e) {
+          if (baseCmp.offers.length) return;
+          throw e;
+        }
         if (!active) return;
-        if (first.offers.length) {
+        if (baseCmp.offers.length) {
           const next = compare(expanded, item, fallback);
           if (!next.offers.some((o) => o.matched === next.targetCount)) return;
+        }
+        if (loosened) {
+          setBroad(true);
+          setAutoBroadened(true);
         }
         set(fallback);
         setCustom(true);
@@ -429,9 +490,10 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
     return () => {
       active = false;
     };
-  }, [submitted, league, p.revision]);
+  }, [submitted, league, p.revision, tradeStatus]);
   function changeRows(next: Filter[]) {
     set(next);
+    setAutoBroadened(false);
     submit(null);
     pending(false);
     receive(undefined);
@@ -462,7 +524,7 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
   );
   function openBrowser() {
     try {
-      window.lens.trade(tradeURL(rows, league, result?.id));
+      window.lens.trade(tradeURL(rows, league, result?.id, tradeStatus));
     } catch (e) {
       warn((e as Error).message);
     }
@@ -481,7 +543,12 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
         <GripVertical size={18} aria-label="Перетащите окно за заголовок" />
         <span>
           Wraeclast Lens <i> / </i> {league || "PoE 2"}
-          {custom && (dropped >= 0 ? " · Поиск расширен" : " · Свой выбор")}
+          {custom &&
+            (dropped >= 0
+              ? " · Поиск расширен"
+              : autoBroadened
+                ? " · Допуск −10%"
+                : " · Свой выбор")}
         </span>
         <button aria-label="Настройки" onClick={() => window.lens.settings()}>
           <Settings size={17} />

@@ -92,11 +92,11 @@ test("crafted hybrid ES shares a single range and both tiers with the pure prefi
   expect(tradeQuery(es).query.stats).toMatchObject([
     { type: "and", filters: [] },
     {
-      type: "count",
-      value: { min: 1 },
+      type: "weight",
+      value: { min: 132 },
       filters: [
-        { id: "explicit.stat_4015621042", value: { min: 66 } },
-        { id: "crafted.stat_4015621042", value: { min: 66 } },
+        { id: "explicit.stat_4015621042", value: { weight: 1 } },
+        { id: "crafted.stat_4015621042", value: { weight: 1 } },
       ],
     },
   ]);

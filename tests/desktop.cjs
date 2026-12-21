@@ -31,6 +31,7 @@ app
       scan: "Alt+R",
       craft: "Alt+C",
       currency: "Auto",
+      tradeStatus: "available",
       ritual: true,
       seer: true,
       expedition: true,
@@ -148,6 +149,12 @@ app
       ) {
         robes++;
         const strict = token === 3 && body.query.stats[0].filters.length === 2;
+        if (
+          token === 8 &&
+          body.query.filters.equipment_filters?.filters.es?.min >= 600
+        ) {
+          return { id: "soft-empty", at: Date.now(), listings: [] };
+        }
         if (token === 7 && body.query.stats[0].filters.length === 2) {
           return {
             id: "partial",
@@ -181,7 +188,9 @@ app
                     },
                   ],
                   explicitMods:
-                    token !== 3 && token !== 7
+                    token === 8
+                      ? ["+90 to maximum Life", "+27% to Fire Resistance"]
+                      : token !== 3 && token !== 7
                       ? [
                           "+46 to Spirit",
                           "+30% to Fire Resistance",
@@ -657,11 +666,12 @@ Item Level: 81
 +25 to Intelligence`,
     };
     w.webContents.send("panel", robe);
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await new Promise((resolve) => setTimeout(resolve, 350));
     const robeText = await w.webContents.executeJavaScript(
       "document.body.innerText",
     );
-    assert.equal(robes, 2, robeText);
+    // Exact -> soft -10% -> wider stat drop (3 requests when even -10% is empty).
+    assert.equal(robes, 3, robeText);
     assert.ok(
       (await w.webContents.executeJavaScript(
         'document.querySelector("header").textContent.includes("Поиск расширен")',
@@ -679,17 +689,27 @@ Item Level: 81
     assert.ok(
       await run('document.body.innerText.includes("Медиана без поправки 20")'),
     );
+    // When exact thresholds return empty but -10% tolerance finds comparable
+    // matches, stop at 2 requests and keep all defining stats intact.
+    w.webContents.send("panel", { ...robe, revision: 8 });
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    assert.equal(robes, 5);
+    assert.ok(
+      await run(
+        'document.querySelector("header").textContent.includes("Допуск −10%") && !document.body.innerText.includes("Снят при расширении") && document.querySelector("footer input[value=broad]").checked',
+      ),
+    );
     // A non-empty page with no comparable items gets one automatic retry.
     // The user's subsequent manual search must keep the requested filters.
     w.webContents.send("panel", { ...robe, revision: 7 });
     await run("true");
-    assert.equal(robes, 4);
+    assert.equal(robes, 7);
     assert.ok(
       await run('document.body.innerText.includes("Снят при расширении")'),
     );
     await toggle("30% total Elemental Resistance");
     await run("document.querySelector('footer button').click()");
-    assert.equal(robes, 5);
+    assert.equal(robes, 8);
     assert.ok(await run('document.body.innerText.includes("В расчёте 0")'));
     const shroud = {
       settings,

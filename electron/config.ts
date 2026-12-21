@@ -13,6 +13,7 @@ export function validate(data: Settings) {
   }
   if (
     !["Auto", "Exalted", "Chaos", "Divine"].includes(data.currency) ||
+    !["available", "securable", "online"].includes(data.tradeStatus) ||
     data.league.length > 120 ||
     data.scan.length > 40 ||
     data.item.length > 40 ||

@@ -61,6 +61,7 @@ export function Offers({
             name,
             matched,
             excluded,
+            stale,
           },
           i,
         ) => {
@@ -94,7 +95,16 @@ export function Offers({
                 <span>{ilvl ?? "—"}</span>
                 <span>{quality == null ? "—" : quality + "%"}</span>
                 <span title={account}>{account || "—"}</span>
-                <span title={indexed}>{elapsed(indexed)}</span>
+                <span
+                  className={stale ? s.excluded : undefined}
+                  title={
+                    stale
+                      ? "Объявление старше 7 дней · " + (indexed ?? "")
+                      : indexed
+                  }
+                >
+                  {elapsed(indexed)}
+                </span>
               </button>
               {open === i && (
                 <div className={s.mods}>

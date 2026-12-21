@@ -13,7 +13,12 @@ import {
   KeyRound,
   RotateCcw,
 } from "lucide-react";
-import { defaults, type Panel, type Settings as Config } from "./model";
+import {
+  defaults,
+  type Panel,
+  type Settings as Config,
+  type TradeStatus,
+} from "./model";
 import { age, money } from "./price";
 import { CurrencyIcon, Price } from "./Currency";
 import { Heading, PanelTitle } from "./dashboard/shared";
@@ -317,6 +322,19 @@ export function Settings({
                       {l === "Auto" ? "Автоматически" : l + " Orb"}
                     </option>
                   ))}
+                </select>
+              </label>
+              <label>
+                Объявления PoE2 Trade
+                <select
+                  value={draft.tradeStatus}
+                  onChange={(e) =>
+                    patch({ tradeStatus: e.target.value as TradeStatus })
+                  }
+                >
+                  <option value="available">Выкуп и игроки в сети</option>
+                  <option value="securable">Только мгновенный выкуп</option>
+                  <option value="online">Только игроки в сети</option>
                 </select>
               </label>
             </section>

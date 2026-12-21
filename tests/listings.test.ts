@@ -113,7 +113,7 @@ test("wider relaxes the lowest priority, retaining the class and at least one st
   );
 });
 test("automatic pricing prefers genuinely close items even if signed differences cancel", () => {
-  const far = offer(1);
+  const far = offer(8);
   far.item.explicitMods = ["+140 to maximum Life", "+42% to Cold Resistance"];
   const matches = [10, 11, 12, 13, 14].map((n) => offer(n));
   const result = {
@@ -127,7 +127,7 @@ test("automatic pricing prefers genuinely close items even if signed differences
   expect(auto.offers.at(-1)?.excluded).toContain("более близких");
   expect(auto.estimate).toMatchObject({ count: 6, raw: 12.5 });
   const manual = evaluate(...result.listings);
-  expect(manual.offers[0].price.amount).toBe(1);
+  expect(manual.offers[0].price.amount).toBe(8);
   expect(manual.estimate?.count).toBe(7);
 });
 test("uses original values, structured and string mods, actual defences, and bounded corrections", () => {
@@ -195,6 +195,108 @@ test("both medians use the same fully comparable offers even when correction cha
   expect(result.estimate?.value).toBeCloseTo(26.62);
   expect(evaluate(partial).estimate).toBeUndefined();
   expect(evaluate(offer(20), offer(40)).estimate?.raw).toBe(30);
+});
+test("rejects low price-fixing bait and extreme high troll listings without touching normal spread", () => {
+  const fixed = evaluate(
+    offer(1),
+    offer(2),
+    offer(90),
+    offer(95),
+    offer(100),
+    offer(105),
+    offer(110),
+  );
+  expect(fixed.estimate).toMatchObject({
+    value: 100,
+    low: 95,
+    high: 105,
+    count: 5,
+    outliers: 2,
+  });
+  expect(fixed.offers[0].excluded).toContain("прайсфикс");
+  expect(fixed.offers[1].excluded).toContain("прайсфикс");
+
+  const troll = evaluate(
+    offer(20),
+    offer(22),
+    offer(25),
+    offer(28),
+    offer(30),
+    offer(500),
+  );
+  expect(troll.estimate).toMatchObject({
+    value: 25,
+    count: 5,
+    outliers: 1,
+  });
+  expect(troll.offers[5].excluded).toContain("Аномально высокая");
+
+  const normal = evaluate(
+    offer(10),
+    offer(12),
+    offer(15),
+    offer(20),
+    offer(25),
+    offer(30),
+  );
+  expect(normal.estimate).toMatchObject({ count: 6, outliers: 0 });
+});
+test("priority-weighted distance ranks defining-stat matches first and converts extended PoE 2 currencies", () => {
+  const boots = parse(`Item Class: Boots
+Rarity: Rare
+Swift Treads
+Bulwark Greaves
+--------
+Item Level: 82
+--------
+30% increased Movement Speed
++50 to maximum Mana`);
+  const bFilters = similar(boots.filters, false);
+  const goodMs = {
+    listing: { price: { amount: 2, currency: "chance" } },
+    item: {
+      explicitMods: ["30% increased Movement Speed", "+40 to maximum Mana"],
+    },
+  };
+  const badMs = {
+    listing: { price: { amount: 1, currency: "chance" } },
+    item: {
+      explicitMods: ["24% increased Movement Speed", "+50 to maximum Mana"],
+    },
+  };
+  const richBook = {
+    ...book,
+    Prices: { ...book.Prices, "Orb of Chance": 15 },
+  };
+  const cmp = compare(
+    { id: "boots", at: 1, listings: [badMs, goodMs] },
+    boots,
+    bFilters,
+    richBook,
+    true,
+  );
+  expect(cmp.offers[0].price.amount).toBe(2);
+  expect(cmp.offers[0].ex).toBe(30);
+  expect(cmp.offers[0].distance).toBeLessThan(cmp.offers[1].distance);
+});
+test("stale listings older than 7 days downgrade high reliability to medium", () => {
+  const now = Date.parse("2026-12-21T12:00:00Z");
+  const old = new Date(now - 10 * 24 * 60 * 60 * 1000).toISOString();
+  const staleListings = Array.from({ length: 8 }, (_, i) => ({
+    ...offer(100 + i),
+    listing: {
+      price: { amount: 100 + i, currency: "exalted" },
+      indexed: old,
+    },
+  }));
+  const cmp = compare(
+    { id: "stale", at: now, listings: staleListings },
+    robe,
+    filters,
+    book,
+  );
+  expect(cmp.estimate?.stale).toBe(8);
+  expect(reliability(cmp.estimate!, false)).toBe("medium");
 });
 test.runIf(process.env.TRADE_LIVE === "1")(
   "live Standard listing search",
