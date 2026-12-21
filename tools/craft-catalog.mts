@@ -9,6 +9,16 @@ import {
 import { diff, report, summary } from "../src/craft/report.mts";
 import { readJson } from "../src/craft/schema.mts";
 import {
+  itemState,
+  limits,
+  rulesFor,
+  stateIssue,
+  targetMod,
+} from "../src/craft/rules.mts";
+import { action, availableActions } from "../src/craft/actions.mts";
+import { actionRequest } from "../src/craft/transition.mts";
+import { checkGoal, goalOptions } from "../src/craft/goal.mts";
+import {
   decode,
   encode,
   install,
@@ -23,6 +33,7 @@ const usage = [
   "classes [каталог]",
   "bases <ID класса> [каталог]",
   "base <ID или полное имя> [каталог]",
+  "rules <запрос.json> [каталог]",
   "report <новый файл.json> [каталог]",
   "check [каталог]",
   "fetch <новая папка>",
@@ -133,6 +144,33 @@ async function main(command: string, ...args: string[]) {
         ...status,
         ...forBase(catalog, ids[0]),
         pageObservations: specialObservations(catalog, ids[0]),
+      };
+    }
+    case "rules": {
+      arity(1, 2);
+      const { catalog, ...status } = loadCatalog(second ?? bundled);
+      const request = z
+        .strictObject({
+          item: itemState,
+          goal: z.array(targetMod).optional(),
+          action: actionRequest.optional(),
+          listGoals: z.boolean().default(false),
+        })
+        .parse(readJson(readFileSync(first, "utf8"), first));
+      const { item } = request;
+      const rules = rulesFor(catalog, item.baseId);
+      const issue = stateIssue(rules, item);
+      if (issue) return { ...status, issue };
+      return {
+        ...status,
+        base: rules.b.base.name,
+        limits: limits(rules, item),
+        actions: availableActions(rules, item),
+        goals: request.listGoals ? goalOptions(rules, item) : undefined,
+        goal: request.goal ? checkGoal(rules, item, request.goal) : undefined,
+        action: request.action
+          ? action(rules, item, request.action)
+          : undefined,
       };
     }
     case "report": {

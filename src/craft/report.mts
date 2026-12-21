@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { plainText, textKey } from "../item-text.mts";
 import type { Catalog } from "./catalog.mts";
+import { rulesFor, rulesPatch } from "./rules.mts";
 
 type TradeStat = { id: string; text: string };
 function counts(values: string[]) {
@@ -44,7 +45,7 @@ export function summary(c: Catalog) {
       c.links.flatMap((x) => (x.weightGap ? [x.weightGap] : [])),
     ),
     unresolvedUniques: c.unresolvedUniques.length,
-    rules: "unverified",
+    rules: d.manifest.patch === rulesPatch ? "partial" : "unverified",
     probabilities: "unverified",
   };
 }
@@ -121,6 +122,7 @@ export function report(c: Catalog, bases: string[], stats: TradeStat[]) {
       const weighted = page
         ? normal.filter((mid) => c.weights[page][mid]).length
         : 0;
+      const rules = rulesFor(c, id);
       return [
         id,
         {
@@ -132,7 +134,17 @@ export function report(c: Catalog, bases: string[], stats: TradeStat[]) {
           normal: normal.length,
           weighted,
           implicit: d.base_items[id].implicits.length,
-          rules: "unverified",
+          rules: rules.support ? "unverified" : "partial",
+          ruleGap: rules.support?.reason,
+          ruleSources: rules.support
+            ? undefined
+            : {
+                guaranteed: rules.guaranteed.size,
+                desecrated: rules.desecrated.size,
+                corrupted: rules.corrupted.size,
+                augments: rules.augments.size,
+                unresolved: [...rules.unresolved],
+              },
           probabilities: "unverified",
         },
       ];

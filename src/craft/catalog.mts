@@ -140,6 +140,7 @@ export function indexCatalog(s: Snapshot) {
 
   const links: Link[] = [],
     unresolved: Link[] = [];
+  const specialByPage: Record<string, Link[]> = {};
   const coverage: Record<string, Record<string, Coverage>> = {};
   const weights: Record<
     string,
@@ -149,6 +150,7 @@ export function indexCatalog(s: Snapshot) {
   const linkedMods = new Set<string>();
   const mechanisms = new Set<string>();
   for (const [page, p] of Object.entries(s.pages)) {
+    specialByPage[page] = [];
     const normal = new Set<string>();
     for (const id of pageBases[page]) {
       const pool = applicability[id].pool;
@@ -191,7 +193,10 @@ export function indexCatalog(s: Snapshot) {
           unresolved.push(link);
         else linked++;
         if (link.modId) linkedMods.add(link.modId);
-        if (mechanic !== "normal") continue;
+        if (mechanic !== "normal") {
+          specialByPage[page].push(link);
+          continue;
+        }
         if (!link.modId) {
           link.weightGap = "no-match";
           continue;
@@ -249,6 +254,7 @@ export function indexCatalog(s: Snapshot) {
     pageBases,
     coverage,
     links,
+    specialByPage,
     weights,
     missingWeights,
     unresolved,
@@ -348,8 +354,8 @@ export function forBase(c: Catalog, id: string) {
 export function specialObservations(c: Catalog, id: string) {
   if (!Object.hasOwn(c.applicability, id)) throw Error("Unknown base: " + id);
   const pages = c.applicability[id].pages;
-  return c.links
-    .filter((link) => link.mechanic !== "normal" && pages.includes(link.page))
+  return pages
+    .flatMap((page) => c.specialByPage[page])
     .map((link) => ({
       ...link,
       observation: c.data.pages[link.page].pools[link.mechanic][link.row],

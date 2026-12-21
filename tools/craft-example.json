@@ -1,0 +1,12 @@
+{
+  "item": {
+    "baseId": "Metadata/Items/Weapons/TwoHandWeapons/Bows/FourBow6",
+    "ilvl": 82,
+    "rarity": "Normal"
+  },
+  "goal": [{ "modId": "AdditionalArrowChance4" }, { "modId": "Dexterity1" }],
+  "action": {
+    "id": "Metadata/Items/Currency/CurrencyUpgradeToMagic",
+    "outcomes": ["Dexterity1"]
+  }
+}
