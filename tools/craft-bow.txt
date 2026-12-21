@@ -1,0 +1,30 @@
+Item Class: Bows
+Rarity: Rare
+Tempest Flight
+Dualstring Bow
+--------
+Quality: +20% (augmented)
+Physical Damage: 40-76 (augmented)
+Fire Damage: 4-6 (augmented)
+Critical Hit Chance: 5.00%
+Attacks per Second: 1.22 (augmented)
+--------
+Sockets: S S
+--------
+Item Level: 82
+--------
+{ Rune Modifier }
+Adds 4 to 6 Fire Damage (rune)
+--------
+{ Implicit Modifier }
+Bow Attacks have +50% Surpassing chance to fire an additional Projectile
+--------
+{ Prefix Modifier "Heavy" (Tier: 8) }
+42(40-49)% increased Physical Damage
+{ Prefix Modifier "Squire's" (Tier: 8) }
+17(15-19)% increased Physical Damage
++18(16-20) to Accuracy Rating
+{ Prefix Modifier "Glinting" (Tier: 9) }
+Adds 2(1-2) to 5(4-5) Physical Damage
+{ Fractured Suffix Modifier "of Skill" (Tier: 5) }
+6(5-7)% increased Attack Speed

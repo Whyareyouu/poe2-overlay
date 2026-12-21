@@ -33,6 +33,7 @@ const usage = [
   "classes [каталог]",
   "bases <ID класса> [каталог]",
   "base <ID или полное имя> [каталог]",
+  "item <предмет.json или описание.txt> [каталог] [ID базы для импорта]",
   "rules <запрос.json> [каталог]",
   "report <новый файл.json> [каталог]",
   "check [каталог]",
@@ -144,6 +145,25 @@ async function main(command: string, ...args: string[]) {
         ...status,
         ...forBase(catalog, ids[0]),
         pageObservations: specialObservations(catalog, ids[0]),
+      };
+    }
+    case "item": {
+      arity(1, 3);
+      const { catalog, ...status } = loadCatalog(second ?? bundled);
+      const input = readFileSync(first, "utf8").trim();
+      if (!input.startsWith("{")) {
+        const { importItem } = await import("../src/craft/import.mts");
+        return { ...status, result: importItem(catalog, input, args[2]) };
+      }
+      arity(1, 2);
+      const item = itemState.parse(readJson(input, first));
+      const { calculateItem } = await import("../src/craft/properties.mts");
+      return {
+        ...status,
+        result: {
+          item,
+          ...calculateItem(rulesFor(catalog, item.baseId), item),
+        },
       };
     }
     case "rules": {

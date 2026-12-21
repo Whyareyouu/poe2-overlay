@@ -24,7 +24,9 @@ const affix = z.strictObject({
 });
 export const itemState = z.strictObject({
   baseId: key,
-  ilvl: z.int().min(1).max(100),
+  // A copied skill gem can show its skill level without any Item Level.
+  ilvl: z.int().min(1).max(100).nullable(),
+  gemLevel: z.int().positive().optional(),
   rarity: z.enum(rarities),
   affixes: z.array(affix).default([]),
   hidden: z
@@ -42,6 +44,7 @@ export const itemState = z.strictObject({
     .optional(),
   corrupted: z.boolean().optional(),
   corruption: key.optional(),
+  corruptionValues: z.array(z.int()).optional(),
   doubleCorrupted: z.boolean().optional(),
   mirrored: z.boolean().optional(),
   sanctified: z.boolean().optional(),
@@ -103,10 +106,18 @@ export function rulesFor(c: Catalog, baseId: string) {
     unresolved = new Set<string>();
   const guaranteed = new Map<string, { upgrade: boolean; mods: string[] }>();
   const other = new Set<string>();
+  const augmentLines = new Map<string, string>();
   for (const row of specialObservations(c, baseId)) {
     const { mechanic, consumableId, modId } = row;
-    if (mechanic === "socketable" && consumableId) augments.add(consumableId);
-    else if (mechanic === "desecrated") {
+    if (mechanic === "socketable" && consumableId) {
+      augments.add(consumableId);
+      const line = row.observation.text;
+      const previous = augmentLines.get(consumableId);
+      augmentLines.set(
+        consumableId,
+        previous === undefined || previous === line ? line : "",
+      );
+    } else if (mechanic === "desecrated") {
       const ids = modId
         ? [modId]
         : (row.modCandidates ?? []).filter(
@@ -188,6 +199,7 @@ export function rulesFor(c: Catalog, baseId: string) {
     corrupted,
     desecrated,
     augments,
+    augmentLines,
     guaranteed,
     unresolved,
     other,
@@ -271,7 +283,7 @@ export function sourceIssue(r: Rules, item: ItemState, a: Target) {
       "Модификатор недоступен на этой базе из указанного источника.",
     );
   }
-  if (m.required_level > item.ilvl)
+  if (m.required_level > (item.ilvl ?? 0))
     return blocked("Нужен уровень предмета от " + m.required_level + ".");
 }
 
@@ -300,10 +312,25 @@ export function forcedFracture(r: Rules, a: Target) {
   );
 }
 
+export function remainingSlots(
+  r: Rules,
+  item: ItemState,
+  cap = limits(r, item),
+) {
+  const free = {
+    prefix: cap.prefix,
+    suffix: cap.suffix,
+    sockets: item.sockets - item.augments.length,
+  };
+  for (const a of item.affixes) {
+    const side = r.mods[a.modId].generation_type;
+    if (side === "prefix" || side === "suffix") free[side]--;
+  }
+  if (item.hidden) free[item.hidden.side]--;
+  return free;
+}
+
 export function combinationIssue(r: Rules, item: ItemState) {
-  const cap = limits(r, item);
-  const used = { prefix: 0, suffix: 0 };
-  if (item.hidden) used[item.hidden.side]++;
   const families = new Set<string>();
   let abyss = Number(!!item.hidden),
     craftedCount = 0;
@@ -314,7 +341,6 @@ export function combinationIssue(r: Rules, item: ItemState) {
       !(m.generation_type === "prefix" || m.generation_type === "suffix")
     )
       return blocked("Ожидался префикс или суффикс.");
-    used[m.generation_type]++;
     for (const group of m.groups) {
       if (families.has(group))
         return blocked("Конфликт семейства " + group + ".");
@@ -328,7 +354,9 @@ export function combinationIssue(r: Rules, item: ItemState) {
     if (crafted(a) && ++craftedCount > 1)
       return blocked("Допустимо одно Crafted-свойство.");
   }
-  if (used.prefix > cap.prefix || used.suffix > cap.suffix)
+  const cap = limits(r, item);
+  const free = remainingSlots(r, item, cap);
+  if (free.prefix < 0 || free.suffix < 0)
     return blocked(
       "Превышен лимит префиксов или суффиксов (" +
         cap.prefix +
@@ -341,6 +369,10 @@ export function combinationIssue(r: Rules, item: ItemState) {
 export function stateIssue(r: Rules, item: ItemState): Problem | undefined {
   if (r.b.id !== item.baseId) return blocked("Правила другой базы.");
   if (r.support) return r.support;
+  if (item.gemLevel && !r.gem)
+    return blocked("Уровень камня неприменим к этой базе.");
+  if (item.ilvl === null && !item.gemLevel)
+    return unknown("Укажите уровень предмета.");
   if (item.unidentified) return unknown("Сначала опознайте предмет.");
   if (
     (item.rarity === "Rare" && r.magicOnly) ||
@@ -350,6 +382,10 @@ export function stateIssue(r: Rules, item: ItemState): Problem | undefined {
   if (item.rarity === "Unique")
     return unknown("Нужны правила конкретного уникального предмета.");
   if (
+    (item.corruptionValues &&
+      (!item.corruption ||
+        !r.corrupted.has(item.corruption) ||
+        !validValues(r.mods[item.corruption], item.corruptionValues))) ||
     (item.corruption &&
       (!item.corrupted || !r.corrupted.has(item.corruption))) ||
     (item.doubleCorrupted && !item.corrupted)
@@ -420,7 +456,7 @@ export function pool(
   const eligible = [...ids].filter((id) => {
     const m = r.mods[id];
     return (
-      m.required_level <= item.ilvl &&
+      m.required_level <= (item.ilvl ?? 0) &&
       (!side || m.generation_type === side) &&
       (!lich || m.spawn_weights.some((w) => w.tag === lich && w.weight)) &&
       !!matches(tags, m.spawn_weights) &&

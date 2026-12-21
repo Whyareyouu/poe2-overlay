@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { plainText, textKey } from "../item-text.mts";
+import { plainText, textKey, statTemplate } from "../item-text.mts";
 import type { Catalog } from "./catalog.mts";
 import { rulesFor, rulesPatch } from "./rules.mts";
 
@@ -59,13 +59,6 @@ function add(index: Map<string, Set<string>>, key: string, id: string) {
 
 // Trade templates identify possible display equivalents only. In particular,
 // one stat can be shared by different domains, tiers and option IDs.
-function template(line: string) {
-  return textKey(
-    line
-      .replace(/\([+-]?\d+(?:\.\d+)?-[+-]?\d+(?:\.\d+)?\)/g, "#")
-      .replace(/[+-]?\d+(?:\.\d+)?/g, "#"),
-  );
-}
 export function compareLegacy(c: Catalog, bases: string[], stats: TradeStat[]) {
   const baseIds = new Map<string, Set<string>>(),
     statIds = new Map<string, Set<string>>();
@@ -84,7 +77,7 @@ export function compareLegacy(c: Catalog, bases: string[], stats: TradeStat[]) {
     const candidates = new Set<string>();
     if (text)
       for (const line of [text, ...text.split("\n")]) {
-        for (const key of [textKey(line), template(line)]) {
+        for (const key of [textKey(line), statTemplate(line)]) {
           for (const sid of statIds.get(key) ?? []) {
             candidates.add(sid);
             matchedStats.add(sid);

@@ -1,4 +1,4 @@
-import stats from "../data/trade-stats.json";
+import stats from "../data/trade-stats.json" with { type: "json" };
 import type { Filter } from "./item";
 
 const elements = ["fire", "cold", "lightning"];
@@ -27,13 +27,18 @@ export function partsFor(template: string): string[] | undefined {
   }
 }
 
-export function totals(mods: Filter[]): Filter[] {
+export function sumParts(mods: Pick<Filter, "parts" | "min">[]) {
   const sums = new Map<string, number>();
   for (const f of mods) {
     for (const part of f.parts ?? []) {
       if (f.min != null) sums.set(part, (sums.get(part) ?? 0) + f.min);
     }
   }
+  return sums;
+}
+
+export function totals(mods: Filter[]): Filter[] {
+  const sums = sumParts(mods);
   const result: Filter[] = [];
   function tiersFor(sources: Filter[]) {
     return sources.flatMap((f) => f.tiers ?? []);

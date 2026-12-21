@@ -318,7 +318,7 @@ function evaluate(r: Rules, item: ItemState, req: Request): Result {
     )
       return blocked("Расходник не подходит классу.");
     const options = [...r.corrupted].filter(
-      (x) => r.mods[x].required_level <= item.ilvl,
+      (x) => r.mods[x].required_level <= (item.ilvl ?? 0),
     );
     if (!has("VaalRemoveDoNothingOutcome") && !double)
       options.push("unchanged");
@@ -336,6 +336,7 @@ function evaluate(r: Rules, item: ItemState, req: Request): Result {
       corrupted: true,
       doubleCorrupted: double,
       corruption: result === "unchanged" ? undefined : result,
+      corruptionValues: undefined,
     });
   }
   if (r.gem) return blocked("У камня нет обычных аффиксов.");
@@ -364,7 +365,7 @@ function changeAffixes(
   const rare = rarity === "Rare",
     magic = rarity === "Magic";
   const guarantee = r.guaranteed.get(id);
-  if (item.ilvl < minimum)
+  if (item.ilvl === null || item.ilvl < minimum)
     return blocked("Минимальный уровень предмета — " + minimum + ".");
   if (
     (family === "UpgradeToMagic" && rarity !== "Normal") ||

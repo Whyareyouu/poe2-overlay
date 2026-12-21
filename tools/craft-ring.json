@@ -1,0 +1,11 @@
+{
+  "baseId": "Metadata/Items/Rings/FourRing3",
+  "ilvl": 82,
+  "rarity": "Rare",
+  "implicitValues": { "RingImplicitFireResistance1": [25] },
+  "affixes": [
+    { "modId": "FireResist1", "values": [8] },
+    { "modId": "AllResistances1", "values": [4] },
+    { "modId": "ChaosResist1", "values": [5] }
+  ]
+}

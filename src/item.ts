@@ -3,10 +3,15 @@ import {
   type Item,
   type ItemDamageRange,
 } from "poe-item-parser";
-import bases from "../data/bases.json";
-import stats from "../data/trade-stats.json";
-import { isAffix, modCounts, partsFor, totals } from "./totals";
-import { plainText, textKey as key } from "./item-text.mts";
+import bases from "../data/bases.json" with { type: "json" };
+import stats from "../data/trade-stats.json" with { type: "json" };
+import { isAffix, modCounts, partsFor, totals } from "./totals.ts";
+import {
+  plainText,
+  textKey as key,
+  statNumber as num,
+  rollRange,
+} from "./item-text.mts";
 export { plainText };
 export type Filter = {
   label: string;
@@ -87,8 +92,7 @@ for (const stat of stats) {
   )
     variants.set(key(stat.text), stat.text);
 }
-const num = /[+-]?\d+(?:\.\d+)?/g;
-function withoutSource(line: string) {
+export function withoutSource(line: string) {
   return line
     .replace(/ — Unscalable Value$/i, "")
     .replace(
@@ -100,10 +104,7 @@ export function modifier(line: string, tag: string): Filter {
   const range = line.match(
     /([+-]?\d+(?:\.\d+)?)\(([+-]?\d+(?:\.\d+)?)-([+-]?\d+(?:\.\d+)?)\)/,
   );
-  const stripped = line.replace(
-    /\([+-]?\d+(?:\.\d+)?-[+-]?\d+(?:\.\d+)?\)/g,
-    "",
-  );
+  const stripped = line.replace(rollRange, "");
   let label = withoutSource(stripped).replace(
     /^Bow Attacks fire an additional Arrow$/i,
     "Bow Attacks fire 1 additional Arrows",
@@ -160,6 +161,14 @@ export function modifier(line: string, tag: string): Filter {
   };
 }
 
+export type ModifierBlock = {
+  header?: string;
+  tag: string;
+  side?: "prefix" | "suffix";
+  tier?: number;
+  lines: string[];
+};
+
 function modHeader(line: string) {
   const kind = line
     .match(
@@ -214,9 +223,27 @@ const mean = (ranges?: ItemDamageRange[]) =>
     (s, r) => s + (r.min + (Number.isFinite(r.max) ? r.max! : r.min)) / 2,
     0,
   ) ?? 0;
+export function chaosDamage(input: string) {
+  const chaos = input.match(/^Chaos Damage: (\d+)-(\d+)/m);
+  return chaos ? { min: +chaos[1], max: +chaos[2] } : undefined;
+}
 export function weaponDps(
   input: string,
   item: Item = new PoE2ItemParser(input).getItem(),
+) {
+  return damageDps(item, chaosDamage(input));
+}
+export function damageDps(
+  item: Pick<
+    Item,
+    | "attacksPerSecond"
+    | "physicalDamage"
+    | "elementalDamage"
+    | "fireDamage"
+    | "coldDamage"
+    | "lightningDamage"
+  >,
+  chaos?: ItemDamageRange,
 ) {
   const aps = item.attacksPerSecond ?? 0;
   const phys = mean(item.physicalDamage) * aps;
@@ -226,8 +253,7 @@ export function weaponDps(
       : mean(item.fireDamage) +
         mean(item.coldDamage) +
         mean(item.lightningDamage)) * aps;
-  const chaos = input.match(/^Chaos Damage: (\d+)-(\d+)/m);
-  const total = phys + ele + (chaos ? ((+chaos[1] + +chaos[2]) * aps) / 2 : 0);
+  const total = phys + ele + (chaos ? mean([chaos]) * aps : 0);
   return {
     dps: Math.floor(total),
     pdps: Math.floor(phys),
@@ -235,6 +261,11 @@ export function weaponDps(
   };
 }
 export function parse(text: string): Parsed {
+  return parseDescription(text).parsed;
+}
+
+export function parseDescription(text: string) {
+  const blocks: ModifierBlock[] = [];
   const input = plainText(text);
   const item = new PoE2ItemParser(input).getItem();
   const rarity = item.itemRarity ?? "";
@@ -372,12 +403,25 @@ export function parse(text: string): Parsed {
   if (item.identified && rarity !== "Gem" && !uncut) {
     const known = new Set(item.affixes);
     let header: ReturnType<typeof modHeader> | undefined;
+    let block: ModifierBlock | undefined;
     const mods: Filter[] = [];
     for (const rawLine of input.split("\n")) {
       const line = rawLine.trim();
-      if (line.startsWith("---")) header = undefined;
+      if (line.startsWith("---")) {
+        header = undefined;
+        block = undefined;
+      }
       if (line.startsWith("{") && line.endsWith("}")) {
         header = modHeader(line);
+        const tier = header.tiers?.[0];
+        block = {
+          header: line,
+          tag: header.tag,
+          side: tier ? (tier.startsWith("P") ? "prefix" : "suffix") : undefined,
+          tier: tier && tier.length > 1 ? Number(tier.slice(1)) : undefined,
+          lines: [],
+        };
+        blocks.push(block);
         continue;
       }
       if (
@@ -398,6 +442,17 @@ export function parse(text: string): Parsed {
       if (names.includes(line)) continue;
       const f = modifier(line, tag);
       f.tiers = header?.tiers?.slice();
+      // Trade may merge identical lines. Keep their physical origin for crafting.
+      if (block) {
+        block.lines.push(line);
+        if (block.tag === "explicit" && tag !== "skill") block.tag = tag;
+      } else if (
+        f.id ||
+        tag !== "explicit" ||
+        (known.has(line) && line !== "Sanctified")
+      ) {
+        blocks.push({ tag, lines: [line] });
+      }
       if (
         f.id ||
         header?.tiers ||
@@ -425,7 +480,7 @@ export function parse(text: string): Parsed {
   if (!item.identified)
     option("misc_filters", "identified", "Unidentified", "false");
   if (item.mirrored) option("misc_filters", "mirrored", "Mirrored", "true");
-  return {
+  const parsed: Parsed = {
     name,
     base,
     rarity,
@@ -434,6 +489,7 @@ export function parse(text: string): Parsed {
     identified: !!item.identified,
     corrupted: !!item.corrupted,
   };
+  return { parsed, item, blocks };
 }
 export function loosen(filters: Filter[], broad: boolean) {
   return filters.map((f) => {
