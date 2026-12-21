@@ -477,6 +477,64 @@ export function stateIssue(r: Rules, item: ItemState): Problem | undefined {
   return combinationIssue(r, item);
 }
 
+const slotStats = new Set([
+  "local_maximum_prefixes_allowed_+",
+  "local_maximum_suffixes_allowed_+",
+]);
+// Equivalent to combinationIssue on the item with one more natural affix, with
+// the shared part computed once. Affixes that change slot limits use the full check.
+function additionCheck(r: Rules, item: ItemState) {
+  const base = combinationIssue(r, item);
+  const families = new Set(
+    item.affixes.flatMap((a) => r.mods[a.modId]?.groups ?? []),
+  );
+  const abyss =
+    Number(!!item.hidden) +
+    item.affixes.filter(
+      (a) => r.mods[a.modId]?.domain === "desecrated" || a.desecrated,
+    ).length;
+  const free = base ? undefined : remainingSlots(r, item);
+  return (id: string) => {
+    if (!free) return false;
+    const m = r.mods[id];
+    if (m.stats.some((s) => slotStats.has(s.id)))
+      return !combinationIssue(r, {
+        ...item,
+        affixes: [...item.affixes, { modId: id }],
+      });
+    return (
+      (m.generation_type === "prefix" || m.generation_type === "suffix") &&
+      free[m.generation_type] > 0 &&
+      new Set(m.groups).size === m.groups.length &&
+      !m.groups.some((g) => families.has(g)) &&
+      (m.domain !== "desecrated" || abyss === 0)
+    );
+  };
+}
+
+// Identical requests repeat while an outcome sequence is replayed step by step.
+const poolCache = new WeakMap<Rules, Map<string, string[]>>();
+function poolKey(
+  item: ItemState,
+  ids: Set<string>,
+  r: Rules,
+  minimum: number,
+  side?: Side,
+  lich?: string,
+) {
+  return JSON.stringify([
+    ids === r.normal ? 0 : ids === r.desecrated ? 1 : ids === r.corrupted ? 2 : -1,
+    item.rarity,
+    item.ilvl,
+    item.hidden?.side,
+    item.augments,
+    item.affixes.map((a) => [a.modId, a.via, a.desecrated, a.fractured]),
+    minimum,
+    side,
+    lich,
+  ]);
+}
+
 // A minimum level must not eliminate an entire modifier type.
 export function pool(
   r: Rules,
@@ -485,11 +543,39 @@ export function pool(
   minimum = 0,
   side?: Side,
   lich?: string,
+): string[] {
+  const shared =
+    ids === r.normal || ids === r.desecrated || ids === r.corrupted;
+  let cache: Map<string, string[]> | undefined, key: string | undefined;
+  if (shared) {
+    cache = poolCache.get(r);
+    if (!cache) poolCache.set(r, (cache = new Map()));
+    key = poolKey(item, ids as Set<string>, r, minimum, side, lich);
+    const hit = cache.get(key);
+    if (hit) return [...hit];
+  }
+  const result = computePool(r, item, ids, minimum, side, lich);
+  if (cache && key) {
+    if (cache.size > 5000) cache.clear();
+    cache.set(key, result);
+    return [...result];
+  }
+  return result;
+}
+
+function computePool(
+  r: Rules,
+  item: ItemState,
+  ids: Iterable<string>,
+  minimum: number,
+  side?: Side,
+  lich?: string,
 ) {
   const tags = [
     ...r.b.base.tags,
     ...item.affixes.flatMap((a) => r.mods[a.modId].adds_tags),
   ];
+  const fits = additionCheck(r, item);
   const eligible = [...ids].filter((id) => {
     const m = r.mods[id];
     return (
@@ -498,10 +584,7 @@ export function pool(
       (!lich || m.spawn_weights.some((w) => w.tag === lich && w.weight)) &&
       !!matches(tags, m.spawn_weights) &&
       matches(tags, m.generation_weights) !== 0 &&
-      !combinationIssue(r, {
-        ...item,
-        affixes: [...item.affixes, { modId: id }],
-      })
+      fits(id)
     );
   });
   const above = new Set(

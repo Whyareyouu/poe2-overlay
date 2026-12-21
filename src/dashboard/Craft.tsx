@@ -1,10 +1,21 @@
 import { useEffect, useState } from "react";
-import { Check, ClipboardPaste, Gem, Plus, Target, X } from "lucide-react";
+import {
+  Check,
+  ClipboardPaste,
+  Gem,
+  Pin,
+  PinOff,
+  Plus,
+  Target,
+  X,
+} from "lucide-react";
 import { Heading, Modal, PanelTitle, Slot, useStored } from "./shared";
 import { ConditionDialog, description, fields, rolls } from "./CraftCondition";
+import { CraftPlanPanel } from "./CraftPlanPanel";
 import type { CraftResponse, Inspection } from "../craft/builder.mts";
 import type { Condition, Objective } from "../craft/objective.mts";
 import type { ItemState } from "../craft/rules.mts";
+import type { CraftSessionSnapshot } from "../model";
 import "./craft.css";
 
 type Catalog = Extract<CraftResponse, { kind: "catalog" }>;
@@ -155,24 +166,69 @@ function conditionLabel(view: Inspection, c: Condition) {
 }
 
 function Builder({ catalog }: { catalog: Catalog }) {
-  const [state, set, failed] = useStored<{ item: ItemState; goal: Objective }>(
-    "craft.v1",
-    {
-      item: blank(
-        (
-          catalog.bases.find((b) => b.name === "Dualstring Bow") ??
-          catalog.bases[0]
-        ).id,
-      ),
-      goal: [],
-    },
-  );
+  const defaultBaseId = (
+    catalog.bases.find((b) => b.name === "Dualstring Bow") ?? catalog.bases[0]
+  ).id;
+  const [state, setLocalState, failed] = useStored<{
+    item: ItemState;
+    goal: Objective;
+  }>("craft.v1", {
+    item: blank(defaultBaseId),
+    goal: [],
+  });
+  const [sessionSnap, setSessionSnap] = useState<CraftSessionSnapshot>();
   const { item, goal } = state;
   const [dialog, open] = useState<Edit | "import" | "edit">();
   const [reply, show] = useState<{ state: typeof state; view: Inspection }>();
   const [error, warn] = useState("");
   const [attempt, retry] = useState(0);
   const close = () => open(undefined);
+
+  // Sync local builder state with authoritative Electron CraftSession coordinator.
+  useEffect(() => {
+    let active = true;
+    void window.lens
+      .craftSession({ kind: "get" })
+      .then((snap) => {
+        if (!active) return;
+        setSessionSnap(snap);
+        if (snap.session.steps.length > 0 || snap.session.goal.length > 0) {
+          setLocalState({ item: snap.session.item, goal: snap.session.goal });
+        } else {
+          void window.lens
+            .craftSession({ kind: "update", patch: { item, goal } })
+            .then((synced) => {
+              if (active) setSessionSnap(synced);
+            })
+            .catch(() => {});
+        }
+      })
+      .catch(() => {});
+
+    const off = window.lens.onCraftSession((snap) => {
+      if (!active) return;
+      setSessionSnap(snap);
+      setLocalState((prev) =>
+        JSON.stringify(prev.item) === JSON.stringify(snap.session.item) &&
+        JSON.stringify(prev.goal) === JSON.stringify(snap.session.goal)
+          ? prev
+          : { item: snap.session.item, goal: snap.session.goal },
+      );
+    });
+    return () => {
+      active = false;
+      off();
+    };
+  }, []);
+
+  const set = (next: { item: ItemState; goal: Objective }) => {
+    setLocalState(next);
+    void window.lens
+      .craftSession({ kind: "update", patch: next })
+      .then((snap) => setSessionSnap(snap))
+      .catch(() => {});
+  };
+
   const base = catalog.bases.find((b) => b.id === item.baseId);
   const classes = [...new Set(catalog.bases.map((b) => b.cls))].sort();
   const bases = catalog.bases.filter((b) => b.cls === base?.cls);
@@ -242,6 +298,7 @@ function Builder({ catalog }: { catalog: Catalog }) {
       });
     close();
   }
+  const pinned = !!sessionSnap?.session.pinned;
   return (
     <>
       <Heading title="Item Craft Helper">
@@ -249,6 +306,18 @@ function Builder({ catalog }: { catalog: Catalog }) {
           {catalog.fallback ? "Резервный каталог" : "RePoE"} ·{" "}
           {catalog.release.patch}
         </span>
+        <button
+          className="btn"
+          onClick={() =>
+            void window.lens
+              .craftSession({ kind: "pin", pinned: !pinned })
+              .then(setSessionSnap)
+              .catch((e) => warn(errorText(e)))
+          }
+        >
+          {pinned ? <PinOff size={16} /> : <Pin size={16} />}
+          {pinned ? "Открепить карточку" : "Закрепить карточку"}
+        </button>
         <button className="btn" onClick={() => open("import")}>
           <ClipboardPaste size={17} />
           Импорт предмета
@@ -624,6 +693,15 @@ function Builder({ catalog }: { catalog: Catalog }) {
           </div>
         </section>
       </div>
+      {sessionSnap && (
+        <CraftPlanPanel
+          snap={sessionSnap}
+          onSyncSession={(next) => {
+            setSessionSnap(next);
+            setLocalState({ item: next.session.item, goal: next.session.goal });
+          }}
+        />
+      )}
       {typeof dialog === "object" && view && (
         <ConditionDialog
           view={view}

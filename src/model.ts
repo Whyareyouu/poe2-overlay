@@ -10,6 +10,7 @@ export const defaults = {
   item: "Alt+E",
   advancedCopy: true,
   scan: "Alt+R",
+  craft: "Alt+C",
   league: "",
   currency: "Auto",
   scale: 1,
@@ -24,9 +25,10 @@ export type Settings = typeof defaults;
 export type Hit = { name: string; x: number; y: number; count: number };
 export type Panel = {
   openSettings?: boolean;
+  openCraft?: boolean;
   hasKey?: boolean;
   hits?: Hit[];
-  mode: "settings" | "item" | "message" | "scan";
+  mode: "settings" | "item" | "message" | "scan" | "craft";
   text: string;
   settings: Settings;
   book?: import("./price").Book;
@@ -36,10 +38,66 @@ export type Panel = {
   predictionError?: string;
   revision?: number;
 };
+export type CraftProgress = {
+  stage: string;
+  done: number;
+  total: number;
+};
+export type CraftSessionSnapshot = {
+  session: import("./craft/session.mts").CraftSessionState;
+  plan?: import("./craft/planner.mts").PlanResult;
+  comparison?: import("./craft/strategies.mts").StrategyComparison;
+  expenses: import("./craft/session.mts").ExpenseTotals;
+  priceSheet: import("./craft/pricing.mts").PriceSheet;
+  busy: boolean;
+  progress?: CraftProgress;
+  error?: string;
+  importError?: string;
+  checking?: boolean;
+};
+export type CraftSessionAction =
+  | { kind: "get" }
+  | {
+      kind: "update";
+      patch: Partial<
+        Pick<
+          import("./craft/session.mts").CraftSessionState,
+          | "item"
+          | "goal"
+          | "limits"
+          | "manualPrices"
+          | "basePrice"
+          | "selectedStrategy"
+        >
+      >;
+    }
+  | { kind: "plan" }
+  | { kind: "cancel" }
+  | { kind: "pin"; pinned: boolean }
+  | { kind: "collapse"; collapsed: boolean }
+  | { kind: "import-text"; text: string; baseId?: string; forceBase?: boolean }
+  | {
+      kind: "confirm-proposal";
+      operationId: string;
+      expectedVersion: number;
+      confirmed: import("./craft/session.mts").ExpenseLine[];
+      acceptBaseMismatch?: boolean;
+    }
+  | { kind: "discard-proposal" }
+  | {
+      kind: "edit-step";
+      operationId: string;
+      confirmed: import("./craft/session.mts").ExpenseLine[];
+    }
+  | { kind: "reset"; keepGoal?: boolean; keepHistory?: boolean };
+
 export type Bridge = {
   craft: (
     request: import("./craft/builder.mts").CraftRequest,
   ) => Promise<import("./craft/builder.mts").CraftResponse>;
+  craftSession: (action: CraftSessionAction) => Promise<CraftSessionSnapshot>;
+  onCraftSession: (fn: (snapshot: CraftSessionSnapshot) => void) => () => void;
+  openCraftDashboard: () => void;
   listen: (fn: (panel: Panel) => void) => void;
   save: (s: Settings, key: string, remove: boolean) => Promise<void>;
   account: (

@@ -53,7 +53,12 @@ func Open(file string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	return &Store{db: db, api: "https://api.poe2scout.com/poe2/Leagues", client: http.Client{Timeout: 12 * time.Second}}, nil
+	store := &Store{db: db, api: "https://api.poe2scout.com/poe2/Leagues", client: http.Client{Timeout: 12 * time.Second}}
+	if err = store.migrateCraft(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return store, nil
 }
 func (s *Store) Close() { s.db.Close() }
 func (s *Store) get(ctx context.Context, endpoint string, dest any) error {

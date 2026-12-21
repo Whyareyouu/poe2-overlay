@@ -35,7 +35,9 @@ const pages = {
 } as const;
 type Page = keyof typeof pages;
 export function Dashboard({ p }: { p: Panel }) {
-  const [page, go] = useState<Page>(p.openSettings ? "settings" : "character");
+  const [page, go] = useState<Page>(
+    p.openCraft ? "craft" : p.openSettings ? "settings" : "character",
+  );
   const [settingsTab, tab] = useState(0);
   const [account, setAccount] = useState<Account>({
     linked: false,
@@ -62,7 +64,8 @@ export function Dashboard({ p }: { p: Panel }) {
     close();
   };
   useEffect(() => {
-    if (p.openSettings) navigate("settings");
+    if (p.openCraft) navigate("craft");
+    else if (p.openSettings) navigate("settings");
   }, [p]);
   useEffect(() => {
     main.current?.scrollTo(0, 0);

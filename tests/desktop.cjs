@@ -29,6 +29,7 @@ app
       item: "Alt+E",
       advancedCopy: true,
       scan: "Alt+R",
+      craft: "Alt+C",
       currency: "Auto",
       ritual: true,
       seer: true,
@@ -49,13 +50,41 @@ app
         sandbox: true,
       },
     });
-    require(join(root, "out/craft.cjs")).registerCraft(w);
+    const craftWin = new BrowserWindow({
+      width: 410,
+      height: 540,
+      useContentSize: true,
+      enableLargerThanScreen: true,
+      show: false,
+      frame: false,
+      webPreferences: {
+        backgroundThrottling: false,
+        preload: join(root, "out/preload.cjs"),
+        sandbox: true,
+      },
+    });
+    let pinnedState = false;
+    let smokeBook;
+    const craftCtrl = require(join(root, "out/craft.cjs")).registerCraft(w, {
+      getCraftWindow: () => craftWin,
+      getBook: () => smokeBook,
+      getSettings: () => settings,
+      onPinChange: (pinned) => {
+        pinnedState = pinned;
+      },
+    });
     const ready = once(ipcMain, "ready");
     w.webContents.on("console-message", (d) => {
       if (d.level === "error") console.error(d.message);
     });
+    craftWin.webContents.on("console-message", (d) => {
+      if (d.level === "error") console.error(d.message);
+    });
     await w.loadFile(join(root, "dist/index.html"));
     await ready;
+    const craftReady = once(ipcMain, "ready");
+    await craftWin.loadFile(join(root, "dist/index.html"));
+    await craftReady;
     async function checkDismiss(selector) {
       const [x, y] = await w.webContents.executeJavaScript(
         `(() => { const r = document.querySelector("${selector}").getBoundingClientRect(); return [r.left + 3, r.top + 3] })()`,
@@ -79,13 +108,23 @@ app
     }));
     const book = {
       League: "Standard",
-      Prices: { Cursecarver: 600, "Chaos Orb": 12, "Exalted Orb": 1 },
+      Prices: {
+        Cursecarver: 600,
+        "Chaos Orb": 12,
+        "Exalted Orb": 1,
+        "Orb of Transmutation": 0.1,
+        "Orb of Augmentation": 0.1,
+        "Regal Orb": 1,
+        "Orb of Alchemy": 1,
+        "Orb of Annulment": 15,
+      },
       UniqueCategories: { Cursecarver: "wand" },
       Rates: { exalted: 1, chaos: 12, divine: 300 },
       Leagues: ["Standard"],
       Updated: 1700000000,
       Stale: false,
     };
+    smokeBook = book;
     let queries = 0,
       opened = 0,
       robes = 0;
@@ -326,6 +365,68 @@ app
         await fill("dialog input", "70");
         await press('document.querySelector("dialog form > button").click()');
         await waitCraft('document.body.innerText.includes("Цель достигнута")');
+        // Stage 6-8: Plan on already-met item stops with 0 cost, then pin & test overlay sync!
+        await click("Рассчитать маршруты");
+        await waitCraft(
+          'document.body.innerText.includes("Цель достигнута — можно остановиться")',
+        );
+        await click("Закрепить карточку");
+        assert.equal(pinnedState, true);
+        craftWin.webContents.send("panel", {
+          settings,
+          mode: "craft",
+          book,
+          text: "",
+        });
+        const waitCraftCard = async (condition) => {
+          for (let n = 0; n < 120; n++) {
+            if (await craftWin.webContents.executeJavaScript(condition)) return;
+            await new Promise((resolve) => setTimeout(resolve, 60));
+          }
+          assert.fail(
+            await craftWin.webContents.executeJavaScript("document.body.innerText"),
+          );
+        };
+        await waitCraftCard(
+          'document.body.innerText.includes("Цель достигнута — остановитесь")',
+        );
+        // Simulate craft hotkey update with a changed item -> confirm 3 orbs -> verify synced history!
+        await craftCtrl.handleCraftHotkey(
+          JSON.stringify({
+            baseId: "Metadata/Items/Weapons/TwoHandWeapons/Bows/FourBow6",
+            ilvl: 82,
+            rarity: "Rare",
+            quality: 20,
+            affixes: [{ modId: "LocalAddedPhysicalDamage1", values: [2, 5] }],
+            augments: [],
+            sockets: 0,
+          }),
+        );
+        await waitCraftCard(
+          '!!document.querySelector(\'[data-testid="craft-proposal"]\')',
+        );
+        await waitCraft(
+          '!!document.querySelector(\'[data-testid="dashboard-proposal"]\')',
+        );
+        // Confirm proposal directly from the pinned overlay card!
+        await craftWin.webContents.executeJavaScript(
+          `[...document.querySelectorAll("button")].find(b=>b.textContent.includes("Подтвердить")).click()`,
+        );
+        await waitCraftCard('document.body.innerText.includes("Шагов: 1")');
+        await waitCraft('document.body.innerText.includes("Шагов: 1")');
+        await capture("craft-pinned");
+        await click("Открепить карточку");
+        assert.equal(pinnedState, false);
+        // Re-import bow to test conflict check from Stage 4 as well.
+        await click("Импорт предмета");
+        await fill(
+          "dialog textarea",
+          readFileSync("tools/craft-bow.txt", "utf8"),
+        );
+        await click("Проверить и применить");
+        await waitCraft(
+          'document.querySelector(".craft dl")?.innerText.includes("70")',
+        );
         await click("Условие");
         await fill('dialog input[type="search"]', "LocalIncreasedAttackSpeed4");
         await press('document.querySelector(".craft-options button").click()');

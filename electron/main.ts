@@ -28,6 +28,7 @@ const settings = { ...defaults };
 let book: Book | undefined,
   issue = "",
   request = 0;
+let craftController: ReturnType<typeof registerCraft> | undefined;
 async function refresh() {
   const id = ++request,
     league = settings.league;
@@ -39,6 +40,7 @@ async function refresh() {
         book = cached;
         if (preferences.isVisible())
           panel(preferences, { mode: "settings", text: "", settings });
+        craftController?.syncMarket();
       }
     }
     const result = await go.call<Book>("book", { league });
@@ -52,10 +54,12 @@ async function refresh() {
   if (preferences.isVisible())
     panel(preferences, { mode: "settings", text: "", settings });
   if (current && overlay.isVisible()) panel(overlay, current);
+  craftController?.syncMarket();
 }
 let tray: Tray,
   preferences: BrowserWindow,
   overlay: BrowserWindow,
+  craftOverlay: BrowserWindow,
   go: ReturnType<typeof backend>;
 let revision = 0;
 let quitting = false;
@@ -110,6 +114,85 @@ function windowFor(hud: boolean) {
 let current: Panel | undefined;
 let dragging = false;
 let itemPosition: Electron.Rectangle | undefined;
+
+// Pinned Craft Overlay state (independent of temporary Alt+E / Alt+R overlay).
+let craftPinned = false;
+let craftCollapsed = false;
+let craftDragging = false;
+let craftPosition: Electron.Rectangle | undefined;
+let craftHiddenForScan = false;
+let craftHiddenForFocus = false;
+let gameFocused = false;
+let lastGameBounds: Bounds | undefined;
+
+function syncWatch() {
+  const craftVisible = !!(
+    craftOverlay &&
+    !craftOverlay.isDestroyed() &&
+    craftOverlay.isVisible()
+  );
+  void go
+    ?.call("watch", { visible: !!current, craftVisible })
+    .catch(console.error);
+}
+
+function layoutCraftOverlay() {
+  if (!craftOverlay || craftOverlay.isDestroyed()) return;
+  const area = craftPosition
+    ? screen.getDisplayMatching(craftPosition).workArea
+    : lastGameBounds
+      ? screen.screenToDipRect(null, {
+          x: lastGameBounds.X,
+          y: lastGameBounds.Y,
+          width: lastGameBounds.Width,
+          height: lastGameBounds.Height,
+        })
+      : screen.getPrimaryDisplay().workArea;
+  const width = Math.min(
+    area.width,
+    Math.round((craftCollapsed ? 350 : 410) * settings.scale),
+  );
+  const height = Math.min(
+    area.height,
+    Math.round((craftCollapsed ? 58 : 540) * settings.scale),
+  );
+  let x = area.x + area.width - width - 16;
+  let y = area.y + 48;
+  if (craftPosition) {
+    x = Math.max(area.x, Math.min(craftPosition.x, area.x + area.width - width));
+    y = Math.max(
+      area.y,
+      Math.min(craftPosition.y, area.y + area.height - height),
+    );
+  }
+  craftOverlay.setBounds({ x, y, width, height });
+  craftOverlay.setOpacity(settings.opacity);
+}
+
+function showCraftOverlay() {
+  if (!craftPinned || craftHiddenForScan || craftHiddenForFocus) return;
+  if (!craftOverlay || craftOverlay.isDestroyed()) return;
+  layoutCraftOverlay();
+  panel(craftOverlay, { mode: "craft", text: "", settings });
+  craftOverlay.setAlwaysOnTop(true, "screen-saver");
+  craftOverlay.showInactive();
+  craftOverlay.moveTop();
+  craftController?.pushSnapshot();
+  syncWatch();
+}
+
+function hideCraftOverlay() {
+  if (!craftOverlay || craftOverlay.isDestroyed()) return;
+  if (craftOverlay.isVisible()) craftOverlay.hide();
+  syncWatch();
+}
+
+function restoreCraftAfterScan() {
+  if (!craftHiddenForScan) return;
+  craftHiddenForScan = false;
+  if (craftPinned && !craftHiddenForFocus) showCraftOverlay();
+}
+
 function cancelPending() {
   revision++;
   trade.cancel();
@@ -123,10 +206,17 @@ function hide() {
   cancelPending();
   current = undefined;
   overlay.hide();
-  void go.call("watch", { visible: false }).catch(console.error);
+  restoreCraftAfterScan();
+  syncWatch();
 }
-function showDashboard(openSettings = false) {
-  panel(preferences, { mode: "settings", text: "", settings, openSettings });
+function showDashboard(openSettings = false, openCraft = false) {
+  panel(preferences, {
+    mode: "settings",
+    text: "",
+    settings,
+    openSettings,
+    openCraft,
+  });
   if (preferences.isMinimized()) preferences.restore();
   preferences.show();
 }
@@ -170,8 +260,9 @@ function show(p: Panel, b?: Bounds) {
   overlay.setBounds(full ? game : { x, y, width, height });
   overlay.setIgnoreMouseEvents(full || p.mode === "message");
   overlay.setOpacity(settings.opacity);
-  if (!current) void go.call("watch", { visible: true }).catch(console.error);
+  const wasHidden = !current;
   current = p;
+  if (wasHidden) syncWatch();
   panel(overlay, p);
   overlay.setAlwaysOnTop(true, "screen-saver");
   overlay.showInactive();
@@ -192,6 +283,7 @@ function runScan(image: string, b: Bounds) {
   show({ mode: "message", text: "Распознавание наград…", settings }, b);
   const timeout = setTimeout(() => {
     answered = true;
+    restoreCraftAfterScan();
     if (revision === id)
       message("Распознавание заняло слишком много времени", b);
     task.kill();
@@ -200,12 +292,14 @@ function runScan(image: string, b: Bounds) {
   task.once("exit", () => {
     clearTimeout(timeout);
     if (worker === task) worker = undefined;
+    restoreCraftAfterScan();
     if (!answered && id === revision)
       message("Не удалось запустить распознавание", b);
   });
   task.once("message", (result) => {
     answered = true;
     task.kill();
+    restoreCraftAfterScan();
     if (result.id !== revision) return;
     if (result.error || !result.hits?.length) {
       message(
@@ -316,6 +410,9 @@ function launch() {
     cipher = encrypted;
     apiKey = remove ? "" : key || apiKey;
     panel(preferences, { mode: "settings", text: "", settings });
+    if (craftPinned && !craftHiddenForScan && !craftHiddenForFocus) {
+      showCraftOverlay();
+    }
     void refresh();
   });
   ipcMain.on("demo", (e) => {
@@ -353,15 +450,24 @@ function launch() {
   });
   ipcMain.on("ready", (e) => {
     const w = BrowserWindow.fromWebContents(e.sender);
-    if (!w || ![preferences, overlay].includes(w)) return;
+    if (!w || ![preferences, overlay, craftOverlay].includes(w)) return;
     ready.add(w);
     const p = waiting.get(w);
     if (p) panel(w, p);
     waiting.delete(w);
+    if (w === craftOverlay) craftController?.pushSnapshot();
   });
   ipcMain.on("close", (e) => {
     if (e.sender === preferences.webContents) preferences.hide();
-    else hide();
+    else if (e.sender === craftOverlay.webContents) {
+      // Do not close craft overlay via Escape/outside click; unpin explicitly.
+      return;
+    } else hide();
+  });
+  ipcMain.on("open-craft-dashboard", (e) => {
+    if (e.sender !== craftOverlay.webContents && e.sender !== preferences.webContents)
+      return;
+    showDashboard(false, true);
   });
   const account = new PoeAccount();
   ipcMain.handle("account", (e, action, name) => {
@@ -370,8 +476,23 @@ function launch() {
   });
   ipcMain.on("settings", () => showDashboard(true));
   preferences = windowFor(false);
-  registerCraft(preferences);
   overlay = windowFor(true);
+  craftOverlay = windowFor(true);
+
+  craftOverlay.on("will-move", () => {
+    craftDragging = true;
+  });
+  craftOverlay.on("moved", () => {
+    if (craftDragging) craftPosition = craftOverlay.getBounds();
+    craftDragging = false;
+  });
+  craftOverlay.on("blur", () => {
+    if (!gameFocused && !preferences.isFocused() && craftPinned && !craftDragging) {
+      craftHiddenForFocus = true;
+      hideCraftOverlay();
+    }
+  });
+
   // Only a manual move emits will-move. Ignore the initial mouse press
   // if Windows has already started dragging when the Go event arrives.
   overlay.on("will-move", () => {
@@ -390,6 +511,7 @@ function launch() {
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: "Открыть Wraeclast Lens", click: () => showDashboard() },
+      { label: "Item Craft Helper", click: () => showDashboard(false, true) },
       { label: "Настройки", click: () => showDashboard(true) },
       { label: "Выход", click: () => app.quit() },
     ]),
@@ -399,9 +521,67 @@ function launch() {
     path.join(resources, "lens.exe"),
     app.getPath("userData"),
     ({ kind, data, error }) => {
+      if (kind === "game-focus") {
+        const active = !!(data && data.active);
+        gameFocused = active;
+        if (active && data && data.bounds) lastGameBounds = data.bounds;
+        if (active) {
+          craftHiddenForFocus = false;
+          if (craftPinned && !craftHiddenForScan) showCraftOverlay();
+        } else {
+          setTimeout(() => {
+            if (
+              !gameFocused &&
+              craftPinned &&
+              !craftDragging &&
+              !craftOverlay.isFocused() &&
+              !preferences.isFocused()
+            ) {
+              craftHiddenForFocus = true;
+              hideCraftOverlay();
+            }
+          }, 80);
+        }
+        return;
+      }
+      if (kind === "scan-prepare") {
+        if (!data || !data.bounds) return;
+        cancelPending();
+        if (craftPinned && craftOverlay.isVisible()) {
+          craftHiddenForScan = true;
+          hideCraftOverlay();
+        }
+        const scanId = data.scanId ?? 0;
+        const b = data.bounds;
+        setTimeout(() => {
+          void go.call("capture", { scanId, bounds: b }).catch((e) => {
+            restoreCraftAfterScan();
+            message(String(e), b);
+          });
+        }, 45);
+        return;
+      }
+      if (kind === "craft-checking") {
+        if (data && data.bounds) lastGameBounds = data.bounds;
+        void craftController?.handleCraftChecking();
+        return;
+      }
+      if (kind === "craft-item") {
+        if (data && data.bounds) lastGameBounds = data.bounds;
+        void craftController?.handleCraftHotkey(
+          data ? data.text : undefined,
+          error,
+        );
+        if (craftPinned && craftCollapsed) {
+          // Expand pinned card so user immediately sees diff & expense confirmation!
+          craftCollapsed = false;
+          showCraftOverlay();
+        }
+        return;
+      }
       if (kind === "hide") return hide();
       if (kind === "click") {
-        if (!current || !data || dragging) return;
+        if (!current || !data || !data.bounds || dragging) return;
         const point = screen.screenToDipPoint({
           x: data.bounds.MouseX,
           y: data.bounds.MouseY,
@@ -424,6 +604,7 @@ function launch() {
       if (kind === "item" || kind === "checking")
         console.info(settings.item, kind, error || "OK");
       if (error || !data) {
+        restoreCraftAfterScan();
         message(error, data ? data.bounds : undefined);
         return;
       }
@@ -434,11 +615,31 @@ function launch() {
         );
         return;
       }
-      if (kind === "item") evaluate(data.text, data.bounds);
-      if (kind === "scan") runScan(data.image, data.bounds);
+      if (kind === "item" && data.text && data.bounds)
+        evaluate(data.text, data.bounds);
+      if (kind === "scan" && data.image && data.bounds)
+        runScan(data.image, data.bounds);
     },
     warn,
   );
+  craftController = registerCraft(preferences, {
+    getCraftWindow: () => craftOverlay,
+    getBook: () => book,
+    getSettings: () => settings,
+    goCall: (op, args) => go.call(op, args),
+    onPinChange: (pinned, collapsed) => {
+      craftPinned = pinned;
+      craftCollapsed = collapsed;
+      if (pinned) {
+        craftHiddenForFocus = false;
+        showCraftOverlay();
+      } else {
+        craftHiddenForScan = false;
+        craftHiddenForFocus = false;
+        hideCraftOverlay();
+      }
+    },
+  });
   void refresh();
   setInterval(refresh, 15 * 60 * 1000);
   void go.call("bind", settings).catch((e) => {

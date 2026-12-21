@@ -46,7 +46,7 @@ export function summary(c: Catalog) {
     ),
     unresolvedUniques: c.unresolvedUniques.length,
     rules: d.manifest.patch === rulesPatch ? "partial" : "unverified",
-    probabilities: "unverified",
+    probabilities: d.manifest.patch === rulesPatch ? "partial" : "unverified",
   };
 }
 
@@ -138,7 +138,13 @@ export function report(c: Catalog, bases: string[], stats: TradeStat[]) {
                 augments: rules.augments.size,
                 unresolved: [...rules.unresolved],
               },
-          probabilities: "unverified",
+          probabilities: rules.support
+            ? "unverified"
+            : normal.length > 0 && weighted === normal.length
+              ? "verified"
+              : weighted > 0
+                ? "partial"
+                : "unverified",
         },
       ];
     }),

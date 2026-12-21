@@ -1,0 +1,230 @@
+.card {
+  margin: 6px;
+  width: calc(100% - 12px);
+  color: #e6d9bf;
+  background: linear-gradient(115deg, #191713, #111110 70%);
+  border: 1px solid #6b5537;
+  border-radius: 5px;
+  box-shadow: 0 6px 18px #000a;
+  font: 13px/1.4 "Segoe UI", sans-serif;
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh / var(--scale, 1) - 12px);
+  overflow: hidden;
+}
+.head {
+  app-region: drag;
+  user-select: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  background: #1f1b15;
+  border-bottom: 1px solid #493c2a;
+  color: #d7bc8a;
+}
+.head button {
+  app-region: no-drag;
+  background: transparent;
+  border: 0;
+  color: #c8b698;
+  padding: 3px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+}
+.head button:hover {
+  color: #fff2d6;
+}
+.grip {
+  color: #8c7a5d;
+  flex-shrink: 0;
+}
+.title {
+  flex: 1;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.compact {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+}
+.meta {
+  color: #bba98b;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.body {
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+}
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.label {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #9e8d71;
+}
+.stepName {
+  font-size: 15px;
+  font-weight: 600;
+  color: #f3dfb8;
+}
+.effect {
+  margin: 0;
+  color: #cfc4b0;
+  font-size: 12.5px;
+}
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 7px 8px;
+  background: #141310;
+  border: 1px solid #3c3326;
+  border-radius: 4px;
+}
+.metrics small {
+  display: block;
+  color: #9e8d71;
+  font-size: 11px;
+}
+.metrics strong {
+  color: #ebd4a6;
+  font-size: 13px;
+}
+.riskHi {
+  color: #e6826b !important;
+}
+.met {
+  padding: 8px 10px;
+  background: #17241a;
+  border: 1px solid #3c6947;
+  border-radius: 4px;
+  color: #9ce0a9;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.notice {
+  padding: 6px 8px;
+  background: #231f16;
+  border: 1px solid #594a30;
+  border-radius: 4px;
+  color: #e2cb98;
+}
+.warn {
+  padding: 7px 9px;
+  background: #2a1715;
+  border: 1px solid #6b342e;
+  border-radius: 4px;
+  color: #f0a89b;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.proposal {
+  padding: 9px 10px;
+  background: #1c1913;
+  border: 1px solid #8a6b3d;
+  border-radius: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.propTitle {
+  font-weight: 600;
+  color: #f2d291;
+}
+.diff {
+  margin: 0;
+  font-size: 12.5px;
+  color: #ded2bc;
+}
+.expList {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.expRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+}
+.expRow input {
+  width: 68px;
+  padding: 3px 6px;
+  background: #101010;
+  border: 1px solid #584c3a;
+  color: #f4ebd8;
+  border-radius: 3px;
+}
+.checkRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #f0b68a;
+}
+.actions {
+  display: flex;
+  gap: 6px;
+}
+.primary,
+.secondary,
+.miniBtn {
+  border-radius: 3px;
+  padding: 5px 10px;
+  font-size: 12.5px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.primary {
+  background: #7c5c2b;
+  border: 1px solid #b68c48;
+  color: #fff5df;
+}
+.primary:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.secondary,
+.miniBtn {
+  background: #23201b;
+  border: 1px solid #514635;
+  color: #d6c8af;
+}
+.muted {
+  color: #9e8d71;
+  font-size: 12px;
+  margin: 0;
+}
+.foot {
+  border-top: 1px solid #3c3326;
+  padding-top: 7px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11.5px;
+  color: #aba08d;
+}
+.hotkey {
+  color: #d4b986;
+}

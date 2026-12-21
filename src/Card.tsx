@@ -483,13 +483,13 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
           Wraeclast Lens <i> / </i> {league || "PoE 2"}
           {custom && (dropped >= 0 ? " · Поиск расширен" : " · Свой выбор")}
         </span>
-        <button aria-label="Настройки" onClick={window.lens.settings}>
+        <button aria-label="Настройки" onClick={() => window.lens.settings()}>
           <Settings size={17} />
         </button>
         <button
           aria-label="Закрыть"
           title="Закрыть (Esc)"
-          onClick={window.lens.close}
+          onClick={() => window.lens.close()}
         >
           <X size={17} />
         </button>

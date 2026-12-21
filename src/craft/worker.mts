@@ -3,11 +3,34 @@ import { loadCatalog } from "./store.mts";
 import { createBuilder } from "./builder.mts";
 
 let run: ReturnType<typeof createBuilder> | undefined;
-process.parentPort.on("message", ({ data: { id, request } }) => {
+const cancelled = new Set<number>();
+
+process.parentPort.on("message", ({ data }) => {
+  if (data && typeof data.cancel === "number") {
+    cancelled.add(data.cancel);
+    return;
+  }
+  const { id, request } = data;
+  if (cancelled.has(id)) {
+    cancelled.delete(id);
+    process.parentPort.postMessage({ id, error: "Расчёт отменён." });
+    return;
+  }
   try {
     run ??= createBuilder(loadCatalog(join(__dirname, "..", "data", "craft")));
-    process.parentPort.postMessage({ id, result: run(request) });
+    const result = run(request, {
+      shouldCancel: () => cancelled.has(id),
+      onProgress: (stage, done, total) => {
+        process.parentPort.postMessage({
+          id,
+          progress: { stage, done, total },
+        });
+      },
+    });
+    cancelled.delete(id);
+    process.parentPort.postMessage({ id, result });
   } catch (error) {
+    cancelled.delete(id);
     process.parentPort.postMessage({
       id,
       error:

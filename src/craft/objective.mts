@@ -41,6 +41,22 @@ type Calculated = Extract<
   { status: "calculated" }
 >;
 
+// Stat IDs that can contribute to totals depend only on the base rules.
+const totalSources = new WeakMap<Rules, string[]>();
+function sourceStats(r: Rules) {
+  let ids = totalSources.get(r);
+  if (ids) return ids;
+  ids = [...r.b.base.implicits, ...goalSources(r).map((t) => t.modId)].flatMap(
+    (id) => r.mods[id].stats.map((s) => s.id),
+  );
+  for (const id of r.augments)
+    for (const effect of Object.values(r.c.data.augments[id].categories))
+      if (effect.stat_text?.join("\n") === r.augmentLines.get(id))
+        for (const s of effect.stats ?? []) ids.push(s.id);
+  totalSources.set(r, ids);
+  return ids;
+}
+
 export function measurements(r: Rules, result: Calculated) {
   const values: Record<string, number> = { ...result.dps };
   const p = result.properties;
@@ -66,15 +82,10 @@ export function measurements(r: Rules, result: Calculated) {
       if (p.flask[key]) values[key] = p.flask[key].value;
     }
   if (r.gem && "gemLevel" in p && p.gemLevel) values.gemLevel = p.gemLevel;
-  const ids = [
-    ...r.b.base.implicits,
-    ...goalSources(r).map((t) => t.modId),
-  ].flatMap((id) => r.mods[id].stats.map((s) => s.id));
-  for (const id of r.augments)
-    for (const effect of Object.values(r.c.data.augments[id].categories))
-      if (effect.stat_text?.join("\n") === r.augmentLines.get(id))
-        for (const s of effect.stats ?? []) ids.push(s.id);
-  for (const key of availableTotals([...ids, ...Object.keys(result.stats)]))
+  for (const key of availableTotals([
+    ...sourceStats(r),
+    ...Object.keys(result.stats),
+  ]))
     values[key] ??= result.totals[key] ?? 0;
   return values;
 }
@@ -274,6 +285,41 @@ function compatible(r: Rules, item: ItemState, groups: Group[]) {
     rarity: plan.rarity,
     free: remainingSlots(r, plan),
   };
+}
+
+// Lightweight progress for simulated items: no feasibility search, only how many
+// distinct matches each mandatory group already has, plus wanted/unwanted hits.
+export function goalProgress(
+  r: Rules,
+  item: ItemState,
+  goal: Objective,
+  result = calculateItem(r, item),
+) {
+  if (result.status !== "calculated") return;
+  const values = measurements(r, result);
+  let hits = 0,
+    need = 0,
+    wanted = 0,
+    unwanted = 0,
+    met = true;
+  const metGroups: boolean[] = [];
+  for (const g of goal) {
+    const keys = new Set(
+      g.choices
+        .map((c) => resolve(r, item, values, c))
+        .filter((x) => x.hit)
+        .map((x) => x.key),
+    );
+    const ok = keys.size >= g.count;
+    if (g.priority === "required") {
+      hits += Math.min(keys.size, g.count);
+      need += g.count;
+      metGroups.push(ok);
+      if (!ok) met = false;
+    } else if (g.priority === "wanted" && ok) wanted++;
+    else if (g.priority === "unwanted" && ok) unwanted++;
+  }
+  return { met: need > 0 && met, hits, need, wanted, unwanted, metGroups };
 }
 
 export function evaluateGoal(

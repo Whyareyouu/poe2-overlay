@@ -140,7 +140,135 @@
   .btn:disabled {
     opacity: 0.55;
   }
+  .craft-advanced {
+    display: grid;
+    gap: 18px;
+    margin-top: 18px;
+  }
+  .craft-strategies {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .craft-strat-btn {
+    text-align: left;
+    padding: 10px 12px;
+    background: #141413;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    color: #e8decb;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .craft-strat-btn.active {
+    border-color: var(--gold);
+    background: #241e16;
+  }
+  .craft-strat-btn:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+  .craft-plan-detail {
+    display: grid;
+    gap: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--line);
+  }
+  .craft-badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-left: auto;
+  }
+  .craft-badge {
+    font-size: 12px;
+    padding: 2px 8px;
+    border-radius: 3px;
+    background: #382c1a;
+    border: 1px solid #755b34;
+    color: var(--gold);
+  }
+  .craft-badge.dim {
+    background: #1c1c1a;
+    border-color: #3f3c36;
+    color: var(--muted);
+  }
+  .craft-branches {
+    display: grid;
+    gap: 8px;
+    padding: 12px;
+    background: #121312;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+  }
+  .craft-branch-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+    padding-top: 8px;
+    border-top: 1px solid #2b2720;
+  }
+  .craft-limits {
+    display: grid;
+    gap: 12px;
+    padding: 12px;
+    background: #121312;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+  }
+  .craft-limits-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .craft-exclusions,
+  .craft-manual-price,
+  .craft-expense-grid,
+  .craft-history-list,
+  .craft-deltas {
+    display: grid;
+    gap: 8px;
+  }
+  .craft-history-row {
+    padding: 10px 12px;
+    background: #131312;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    display: grid;
+    gap: 6px;
+  }
+  .craft-proposal {
+    border-color: #8f6e39;
+  }
+  .craft-progress {
+    padding: 10px 12px;
+    background: #1b1812;
+    border: 1px solid #594a30;
+    border-radius: 4px;
+    color: var(--gold);
+  }
+  .craft-gaps summary {
+    cursor: pointer;
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .craft-gaps ul {
+    margin: 8px 0 0;
+    padding-left: 18px;
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .row.wrap {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
   @media (max-width: 1150px) {
+    .craft-strategies {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
     .craft-base {
       grid-template-columns: 1fr 1.35fr 74px 95px 94px;
       gap: 8px;
@@ -157,7 +285,9 @@
     }
   }
   @media (max-width: 930px) {
-    .craft-columns {
+    .craft-columns,
+    .craft-limits-grid,
+    .craft-strategies {
       grid-template-columns: minmax(0, 1fr);
     }
   }

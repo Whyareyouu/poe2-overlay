@@ -18,6 +18,11 @@ import {
 import { action, availableActions } from "../src/craft/actions.mts";
 import { actionRequest } from "../src/craft/transition.mts";
 import { checkGoal, goalOptions } from "../src/craft/goal.mts";
+import { objective } from "../src/craft/objective.mts";
+import { oddsTable } from "../src/craft/odds.mts";
+import { craftLimitsSchema, planCraft } from "../src/craft/planner.mts";
+import { priceSheetSchema } from "../src/craft/pricing.mts";
+import { compareStrategies } from "../src/craft/strategies.mts";
 import {
   decode,
   encode,
@@ -35,6 +40,8 @@ const usage = [
   "base <ID или полное имя> [каталог]",
   "item <предмет.json или описание.txt> [каталог] [ID базы для импорта]",
   "rules <запрос.json> [каталог]",
+  "odds <запрос.json> [каталог]",
+  "plan <запрос.json> [каталог]",
   "report <новый файл.json> [каталог]",
   "check [каталог]",
   "fetch <новая папка>",
@@ -192,6 +199,49 @@ async function main(command: string, ...args: string[]) {
           ? action(rules, item, request.action)
           : undefined,
       };
+    }
+    case "odds": {
+      arity(1, 2);
+      const { catalog, ...status } = loadCatalog(second ?? bundled);
+      const req = z
+        .strictObject({
+          item: itemState,
+          goal: objective,
+          includeUnmodelled: z.boolean().default(true),
+        })
+        .parse(readJson(readFileSync(first, "utf8"), first));
+      const rules = rulesFor(catalog, req.item.baseId);
+      return {
+        ...status,
+        base: rules.b.base.name,
+        ...oddsTable(rules, req.item, req.goal, {
+          includeUnmodelled: req.includeUnmodelled,
+        }),
+      };
+    }
+    case "plan": {
+      arity(1, 2);
+      const { catalog, ...status } = loadCatalog(second ?? bundled);
+      const req = z
+        .strictObject({
+          item: itemState,
+          goal: objective,
+          priceSheet: priceSheetSchema.optional(),
+          limits: craftLimitsSchema.optional(),
+        })
+        .parse(readJson(readFileSync(first, "utf8"), first));
+      const rules = rulesFor(catalog, req.item.baseId);
+      const plan = planCraft(
+        rules,
+        req.item,
+        req.goal,
+        req.priceSheet,
+        req.limits,
+      );
+      const comparison = compareStrategies(plan.plans, {
+        budgetMode: req.limits?.budget !== undefined,
+      });
+      return { ...status, base: rules.b.base.name, plan, comparison };
     }
     case "report": {
       arity(1, 2);

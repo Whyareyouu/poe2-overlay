@@ -14,9 +14,14 @@ import (
 )
 
 type command struct {
-	Visible, AdvancedCopy             bool
-	ID                                int
-	Op, Item, Scan, League, Key, Text string
+	Visible, CraftVisible, AdvancedCopy      bool
+	ID, ScanID                               int
+	Op, Item, Scan, Craft, League, Key, Text string
+	SessionID, OperationID                   string
+	Bounds                                   *bounds
+	Session                                  *market.CraftSessionRecord
+	Commit                                   *market.CraftCommitRequest
+	Confirmed                                []market.CraftExpense
 }
 
 var out = json.NewEncoder(os.Stdout)
@@ -40,7 +45,7 @@ func main() {
 	go func() {
 		defer close(requests)
 		sc := bufio.NewScanner(os.Stdin)
-		sc.Buffer(make([]byte, 4096), 1<<20)
+		sc.Buffer(make([]byte, 4096), 8<<20)
 		for sc.Scan() {
 			var c command
 			if json.Unmarshal(sc.Bytes(), &c) == nil {
@@ -69,15 +74,27 @@ func main() {
 			switch c.Op {
 			case "watch":
 				h.visible = c.Visible
+				h.craftVisible = c.CraftVisible
 				if !c.Visible {
 					h.generation.Add(1)
 				}
 				h.buttons = pressedButtons()
 				emit("response", c.ID, nil, nil)
+			case "capture":
+				if c.Bounds == nil {
+					emit("response", c.ID, nil, fmt.Errorf("отсутствуют координаты захвата"))
+					continue
+				}
+				h.captureScan(*c.Bounds, c.ScanID)
+				emit("response", c.ID, nil, nil)
 			case "bind":
 				initial := h.keys[0].key == 0
-				err := h.configure(c.Item, c.Scan)
-				// On first bind the item hotkey can work even if scan conflicts.
+				craftKey := c.Craft
+				if craftKey == "" {
+					craftKey = "Alt+C"
+				}
+				err := h.configure(c.Item, c.Scan, craftKey)
+				// On first bind the item hotkey can work even if scan/craft conflicts.
 				if err == nil || initial {
 					h.advancedCopy = c.AdvancedCopy
 				}
@@ -100,6 +117,49 @@ func main() {
 					}
 					emit("response", c.ID, value, err)
 				}(c)
+			case "craft_load":
+				if dbErr != nil {
+					emit("response", c.ID, nil, dbErr)
+					continue
+				}
+				rec, err := store.LoadCraftSession(c.SessionID)
+				emit("response", c.ID, rec, err)
+			case "craft_save":
+				if dbErr != nil || c.Session == nil {
+					err := dbErr
+					if err == nil {
+						err = fmt.Errorf("нет данных сессии")
+					}
+					emit("response", c.ID, nil, err)
+					continue
+				}
+				ver, err := store.SaveCraftSession(*c.Session)
+				emit("response", c.ID, map[string]any{"version": ver}, err)
+			case "craft_commit_step":
+				if dbErr != nil || c.Commit == nil {
+					err := dbErr
+					if err == nil {
+						err = fmt.Errorf("нет данных шага")
+					}
+					emit("response", c.ID, nil, err)
+					continue
+				}
+				res, err := store.CommitCraftStep(*c.Commit)
+				emit("response", c.ID, res, err)
+			case "craft_edit_step":
+				if dbErr != nil {
+					emit("response", c.ID, nil, dbErr)
+					continue
+				}
+				res, err := store.EditCraftStep(c.SessionID, c.OperationID, c.Confirmed)
+				emit("response", c.ID, res, err)
+			case "craft_reset":
+				if dbErr != nil {
+					emit("response", c.ID, nil, dbErr)
+					continue
+				}
+				err := store.ResetCraftSession(c.SessionID)
+				emit("response", c.ID, nil, err)
 			default:
 				emit("response", c.ID, nil, fmt.Errorf("неизвестный запрос"))
 			}

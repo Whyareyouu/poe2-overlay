@@ -15,7 +15,8 @@ export function validate(data: Settings) {
     !["Auto", "Exalted", "Chaos", "Divine"].includes(data.currency) ||
     data.league.length > 120 ||
     data.scan.length > 40 ||
-    data.item.length > 40
+    data.item.length > 40 ||
+    data.craft.length > 40
   )
     throw Error("Неверные параметры");
   return Object.fromEntries(

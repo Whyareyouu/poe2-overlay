@@ -229,21 +229,29 @@ function divineOrb(
   );
 }
 
-function evaluate(r: Rules, item: ItemState, req: Request): Result {
-  const issue = stateIssue(r, item);
-  if (issue) return issue;
-  const { id, omens, outcomes } = req;
-  const orb = orbs.get(id),
-    guarantee = r.guaranteed.get(id);
-  const family =
-    orb?.family ??
+// Orbs share a family across tiers. Essences either upgrade Magic to Rare or
+// replace an affix. Everything else keeps its own ID.
+export function actionFamily(r: Rules, id: string) {
+  const guarantee = r.guaranteed.get(id);
+  return (
+    orbs.get(id)?.family ??
     (guarantee
       ? guarantee.upgrade
         ? "upgrade"
         : "replace"
       : r.c.consumables[id] === "desecration"
         ? "bone"
-        : id);
+        : id)
+  );
+}
+
+function evaluate(r: Rules, item: ItemState, req: Request): Result {
+  const issue = stateIssue(r, item);
+  if (issue) return issue;
+  const { id, omens, outcomes } = req;
+  const orb = orbs.get(id),
+    guarantee = r.guaranteed.get(id);
+  const family = actionFamily(r, id);
   if (item.mirrored || item.sanctified)
     return blocked("Изменения зеркальной или освящённой вещи запрещены.");
   const double = family === "IncursionDoubleCorrupt";
@@ -582,6 +590,22 @@ export function action(
       consumedBases: [item, ...req.inputs].map((x) => x.baseId),
     };
   return { ...result, consumed };
+}
+
+// Single omens and pairs that the rules accept for this action on this item.
+export function omenOptions(r: Rules, item: ItemState, id: string) {
+  const family = actionFamily(r, id);
+  const ids = (Object.hasOwn(triggers, family) ? triggers[family] : [])
+    .map((x) => currency("OmenOn" + x))
+    .filter((x) => r.c.consumables[x] === "omen");
+  const sets = ids.map((x) => [x]);
+  for (let i = 0; i < ids.length; i++)
+    for (let j = i + 1; j < ids.length; j++) sets.push([ids[i], ids[j]]);
+  return sets.filter((omens) =>
+    ["ready", "applied", "terminal"].includes(
+      action(r, item, { id, omens }).status,
+    ),
+  );
 }
 
 export function availableActions(r: Rules, item: ItemState) {

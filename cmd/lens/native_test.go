@@ -40,11 +40,24 @@ func TestScanConflictKeepsItemHotkey(t *testing.T) {
 	defer unregister.Call(0, 9)
 	var h hotkeys
 	defer h.release()
-	if h.configure("Ctrl+Alt+Shift+E", "Ctrl+Alt+Shift+R") == nil {
+	if h.configure("Ctrl+Alt+Shift+E", "Ctrl+Alt+Shift+R", "Ctrl+Alt+Shift+G") == nil {
 		t.Fatal("expected scan conflict")
 	}
-	if h.bind() == nil || h.bound != [2]bool{true, false} {
+	if h.bind() == nil || h.bound != [3]bool{true, false, true} {
 		t.Fatalf("unexpected registrations: %v", h.bound)
+	}
+}
+
+func TestCraftHotkeyConflicts(t *testing.T) {
+	var h hotkeys
+	if h.configure("Alt+E", "Alt+R", "Alt+E") == nil {
+		t.Fatal("expected duplicate craft/item conflict")
+	}
+	if h.configure("Alt+E", "Alt+R", "Alt+R") == nil {
+		t.Fatal("expected duplicate craft/scan conflict")
+	}
+	if _, err := parse("Alt+C"); err != nil {
+		t.Fatalf("Alt+C should be valid: %v", err)
 	}
 }
 

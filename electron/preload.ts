@@ -1,7 +1,23 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { Bridge } from "../src/model";
+import type { Bridge, CraftSessionSnapshot } from "../src/model";
 const api: Bridge = {
   craft: (request) => ipcRenderer.invoke("craft", request),
+  craftSession: (action) => ipcRenderer.invoke("craft-session", action),
+  onCraftSession(fn) {
+    const handler = (
+      _: Electron.IpcRendererEvent,
+      snapshot: CraftSessionSnapshot,
+    ) => {
+      fn(snapshot);
+    };
+    ipcRenderer.on("craft-session-update", handler);
+    return () => {
+      ipcRenderer.off("craft-session-update", handler);
+    };
+  },
+  openCraftDashboard: () => {
+    ipcRenderer.send("open-craft-dashboard");
+  },
   listen(fn) {
     ipcRenderer.on("overlay-click", (_, x: number, y: number) => {
       const inside = Array.from(document.querySelectorAll("#root > *")).some(

@@ -4,7 +4,15 @@ import type { Bounds } from "../src/model";
 type Event = {
   kind: string;
   id: number;
-  data: { bounds: Bounds; text: string; image: string } | false;
+  data:
+    | {
+        bounds?: Bounds;
+        text?: string;
+        image?: string;
+        scanId?: number;
+        active?: boolean;
+      }
+    | false;
   error: string;
 };
 export function backend(

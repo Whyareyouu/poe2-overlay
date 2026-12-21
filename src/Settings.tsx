@@ -163,6 +163,7 @@ export function Settings({
                     patch({
                       item: defaults.item,
                       scan: defaults.scan,
+                      craft: defaults.craft,
                       advancedCopy: defaults.advancedCopy,
                     })
                   }
@@ -182,6 +183,12 @@ export function Settings({
                 description="Распознаёт награды на экране игры."
                 value={draft.scan}
                 onChange={(scan) => patch({ scan })}
+              />
+              <Hotkey
+                label="Обновление крафта"
+                description="Копирует вещь под курсором в активную сессию Item Craft Helper."
+                value={draft.craft}
+                onChange={(craft) => patch({ craft })}
               />
               <label className="row setting">
                 <span>
@@ -377,7 +384,7 @@ export function Settings({
           "This product is not affiliated with or endorsed by Grinding Gear Games."}
       </div>
       <footer>
-        <button className="btn" onClick={window.lens.demo}>
+        <button className="btn" onClick={() => window.lens.demo()}>
           <Eye size={16} /> Пример оценки
         </button>
         <div className="grow" />

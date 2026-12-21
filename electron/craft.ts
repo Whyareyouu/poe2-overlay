@@ -1,18 +1,119 @@
 import { ipcMain, utilityProcess, type BrowserWindow } from "electron";
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { CraftRequest, CraftResponse } from "../src/craft/builder.mts";
+import {
+  applyCommitStep,
+  applyEditStep,
+  defaultSession,
+  summarizeExpenses,
+  type CraftSessionState,
+  type CraftStepRecord,
+  type ExpenseLine,
+} from "../src/craft/session.mts";
+import { priceSheetFromBook } from "../src/craft/pricing.mts";
+import type { PlanResult } from "../src/craft/planner.mts";
+import type { StrategyComparison } from "../src/craft/strategies.mts";
+import {
+  defaults,
+  type CraftProgress,
+  type CraftSessionAction,
+  type CraftSessionSnapshot,
+  type Settings,
+} from "../src/model";
+import type { Book } from "../src/price";
 
-export function registerCraft(window: BrowserWindow) {
+type RegisterCraftOptions = {
+  getCraftWindow?: () => BrowserWindow | undefined;
+  getBook?: () => Book | undefined;
+  getSettings?: () => Settings;
+  onPinChange?: (pinned: boolean, collapsed: boolean) => void;
+  goCall?: <T>(op: string, args?: object) => Promise<T>;
+};
+
+export function registerCraft(
+  window: BrowserWindow,
+  options: RegisterCraftOptions = {},
+) {
   let worker: Electron.UtilityProcess | undefined;
   let serial = 0;
+  let activePlanJob: { id: number; version: number } | undefined;
+
   const pending = new Map<
     number,
-    { resolve: (value: CraftResponse) => void; reject: (error: Error) => void }
+    {
+      resolve: (value: CraftResponse) => void;
+      reject: (error: Error) => void;
+      onProgress?: (p: CraftProgress) => void;
+    }
   >();
+
+  let session: CraftSessionState = defaultSession(
+    "Metadata/Items/Weapons/TwoHandWeapons/Bows/FourBow6",
+    "1.0.0.5.3",
+    "",
+  );
+  let loadedFromDb = false;
+  let plan: PlanResult | undefined;
+  let comparison: StrategyComparison | undefined;
+  let busy = false;
+  let progress: CraftProgress | undefined;
+  let errorMsg: string | undefined;
+  let importError: string | undefined;
+  let checking = false;
+
+  function allowedSender(sender: Electron.WebContents) {
+    const craftWin = options.getCraftWindow?.();
+    return sender === window.webContents || sender === craftWin?.webContents;
+  }
+
+  function currentPriceSheet() {
+    const book = options.getBook?.();
+    const cfg = options.getSettings?.() ?? defaults;
+    return priceSheetFromBook(book, {
+      manual: session.manualPrices,
+      basePrice: session.basePrice,
+      unit: cfg.currency as "Auto" | "Exalted" | "Chaos" | "Divine",
+      league: book?.League || cfg.league || session.league,
+    });
+  }
+
+  function makeSnapshot(): CraftSessionSnapshot {
+    const priceSheet = currentPriceSheet();
+    return {
+      session,
+      plan,
+      comparison,
+      expenses: summarizeExpenses(session.steps, priceSheet),
+      priceSheet,
+      busy,
+      progress,
+      error: errorMsg,
+      importError,
+      checking,
+    };
+  }
+
+  function broadcast() {
+    const snap = makeSnapshot();
+    if (!window.isDestroyed()) {
+      window.webContents.send("craft-session-update", snap);
+    }
+    const craftWin = options.getCraftWindow?.();
+    if (craftWin && !craftWin.isDestroyed()) {
+      craftWin.webContents.send("craft-session-update", snap);
+    }
+    return snap;
+  }
+
   function start() {
     const task = utilityProcess.fork(join(__dirname, "craft-worker.cjs"));
-    task.on("message", ({ id, result, error }) => {
+    task.on("message", ({ id, result, error, progress: prog }) => {
       const callback = pending.get(id);
+      if (prog) {
+        callback?.onProgress?.(prog);
+        return;
+      }
       pending.delete(id);
       if (error) callback?.reject(Error(error));
       else callback?.resolve(result);
@@ -22,20 +123,437 @@ export function registerCraft(window: BrowserWindow) {
       for (const callback of pending.values())
         callback.reject(Error("Расчёт прерван. Повторите запрос."));
       pending.clear();
+      if (activePlanJob) {
+        activePlanJob = undefined;
+        busy = false;
+        progress = undefined;
+        errorMsg = "Процесс расчёта завершился. Состояние сохранено — повторите запрос.";
+        broadcast();
+      }
     });
     return task;
   }
-  ipcMain.handle("craft", (event, request: CraftRequest) => {
-    if (event.sender !== window.webContents) throw Error("Неверное окно");
+
+  function sendWorker(
+    request: CraftRequest,
+    onProgress?: (p: CraftProgress) => void,
+  ): { id: number; promise: Promise<CraftResponse> } {
     const task = (worker ??= start());
     const id = ++serial;
-    return new Promise<CraftResponse>((resolve, reject) => {
+    const promise = new Promise<CraftResponse>((resolve, reject) => {
+      pending.set(id, { resolve, reject, onProgress });
       task.postMessage({ id, request });
-      pending.set(id, { resolve, reject });
     });
+    return { id, promise };
+  }
+
+  function cancelPlanJob() {
+    if (!activePlanJob) return;
+    const jobId = activePlanJob.id;
+    activePlanJob = undefined;
+    busy = false;
+    progress = undefined;
+    worker?.postMessage({ cancel: jobId });
+  }
+
+  async function ensureLoaded() {
+    if (loadedFromDb) return;
+    loadedFromDb = true;
+    if (!options.goCall) return;
+    try {
+      const saved = await options.goCall<{
+        id: string;
+        version: number;
+        league: string;
+        catalogPatch: string;
+        state: Partial<CraftSessionState>;
+        steps: CraftStepRecord[];
+      } | null>("craft_load", { sessionId: "active" });
+      if (saved && saved.state && saved.state.item) {
+        session = {
+          ...session,
+          ...saved.state,
+          id: saved.id || "active",
+          version: saved.version || 1,
+          league: saved.league ?? session.league,
+          catalogPatch: saved.catalogPatch || session.catalogPatch,
+          steps: Array.isArray(saved.steps) ? saved.steps : [],
+          pendingProposal: undefined,
+        };
+      }
+    } catch {
+      // Ignore SQLite read issues; in-memory session stays operational.
+    }
+  }
+
+  function persistSession() {
+    if (!options.goCall) return;
+    const { steps: _steps, pendingProposal: _pending, ...stateBody } = session;
+    void options
+      .goCall("craft_save", {
+        session: {
+          id: session.id,
+          version: session.version,
+          league: currentPriceSheet().league,
+          catalogPatch: session.catalogPatch,
+          state: stateBody,
+        },
+      })
+      .catch(console.error);
+  }
+
+  async function runPlan() {
+    cancelPlanJob();
+    errorMsg = undefined;
+    const targetVersion = session.version;
+    const sheet = currentPriceSheet();
+    busy = true;
+    progress = { stage: "step", done: 0, total: 1 };
+    broadcast();
+
+    const { id, promise } = sendWorker(
+      {
+        kind: "plan",
+        item: session.item,
+        goal: session.goal,
+        priceSheet: sheet,
+        limits: session.limits,
+      },
+      (p) => {
+        if (activePlanJob?.id !== id || session.version !== targetVersion)
+          return;
+        progress = p;
+        broadcast();
+      },
+    );
+    activePlanJob = { id, version: targetVersion };
+
+    try {
+      const res = await promise;
+      // Ignore stale responses if session moved forward or job was cancelled!
+      if (activePlanJob?.id !== id || session.version !== targetVersion) {
+        return makeSnapshot();
+      }
+      activePlanJob = undefined;
+      busy = false;
+      progress = undefined;
+      if (res.kind === "plan") {
+        plan = res.plan;
+        comparison = res.comparison;
+        // Auto-select an available strategy if current selected has no route.
+        if (
+          !comparison.byStrategy[session.selectedStrategy] &&
+          comparison.recommended[0]?.strategies[0]
+        ) {
+          session = {
+            ...session,
+            selectedStrategy: comparison.recommended[0].strategies[0],
+          };
+        }
+      }
+      return broadcast();
+    } catch (err) {
+      if (activePlanJob?.id !== id || session.version !== targetVersion) {
+        return makeSnapshot();
+      }
+      activePlanJob = undefined;
+      busy = false;
+      progress = undefined;
+      errorMsg =
+        err instanceof Error
+          ? err.message
+          : "Не удалось рассчитать маршруты.";
+      return broadcast();
+    }
+  }
+
+  async function handleImportProposal(text: string, baseId?: string) {
+    importError = undefined;
+    checking = false;
+    const expectedVersion = session.version;
+    try {
+      const imported = await sendWorker({ kind: "import", text, baseId }).promise;
+      if (session.version !== expectedVersion) return makeSnapshot();
+      if (imported.kind !== "import") return makeSnapshot();
+      if (!imported.item) {
+        const msg = imported.issues.map((i) => i.reason).join(" ");
+        importError =
+          msg ||
+          "Недостаточное описание предмета. Последнее подтверждённое состояние сохранено.";
+        return broadcast();
+      }
+      const after = imported.item;
+      const sheet = currentPriceSheet();
+      const selected =
+        comparison?.byStrategy[session.selectedStrategy] ??
+        comparison?.recommended[0];
+      const plannedConsumables =
+        selected?.nextStep.kind === "action"
+          ? selected.nextStep.consumables
+          : [];
+      const diffRes = await sendWorker({
+        kind: "diff-propose",
+        before: session.item,
+        after,
+        priceSheet: sheet,
+        plannedConsumables,
+      }).promise;
+      if (session.version !== expectedVersion) return makeSnapshot();
+      if (diffRes.kind !== "diff-propose") return makeSnapshot();
+
+      const actionLabel = diffRes.diff.baseChanged
+        ? "Замена базы"
+        : selected?.nextStep.name ?? "Обновление предмета";
+
+      session = {
+        ...session,
+        pendingProposal: {
+          operationId: randomUUID(),
+          baseVersion: session.version,
+          before: session.item,
+          after,
+          diff: diffRes.diff,
+          actionLabel,
+          proposed: diffRes.proposed,
+          baseMismatch: diffRes.diff.baseChanged,
+          forecast: selected
+            ? {
+                stepChance: selected.nextStep.stepChance,
+                attemptSuccess: selected.attemptSuccess,
+                strategy: session.selectedStrategy,
+              }
+            : undefined,
+        },
+      };
+      return broadcast();
+    } catch (err) {
+      importError =
+        err instanceof Error
+          ? err.message
+          : "Не удалось разобрать описание предмета.";
+      return broadcast();
+    }
+  }
+
+  ipcMain.handle("craft", (event, request: CraftRequest) => {
+    if (!allowedSender(event.sender)) throw Error("Неверное окно");
+    return sendWorker(request).promise;
   });
+
+  ipcMain.handle("craft-session", async (event, act: CraftSessionAction) => {
+    if (!allowedSender(event.sender)) throw Error("Неверное окно");
+    await ensureLoaded();
+
+    switch (act.kind) {
+      case "get":
+        return makeSnapshot();
+
+      case "update": {
+        cancelPlanJob();
+        const patch = act.patch;
+        const nextVersion = session.version + 1;
+        const invalidated =
+          patch.item !== undefined ||
+          patch.goal !== undefined ||
+          patch.limits !== undefined ||
+          patch.manualPrices !== undefined ||
+          patch.basePrice !== undefined;
+        session = {
+          ...session,
+          ...patch,
+          version: nextVersion,
+          pendingProposal: invalidated ? undefined : session.pendingProposal,
+        };
+        if (invalidated) {
+          plan = undefined;
+          comparison = undefined;
+          errorMsg = undefined;
+          importError = undefined;
+        }
+        persistSession();
+        return broadcast();
+      }
+
+      case "plan":
+        return runPlan();
+
+      case "cancel":
+        cancelPlanJob();
+        return broadcast();
+
+      case "pin":
+        session = { ...session, pinned: act.pinned };
+        options.onPinChange?.(session.pinned, session.collapsed);
+        persistSession();
+        return broadcast();
+
+      case "collapse":
+        session = { ...session, collapsed: act.collapsed };
+        options.onPinChange?.(session.pinned, session.collapsed);
+        persistSession();
+        return broadcast();
+
+      case "import-text":
+        return handleImportProposal(act.text, act.baseId);
+
+      case "discard-proposal":
+        session = { ...session, pendingProposal: undefined };
+        importError = undefined;
+        return broadcast();
+
+      case "confirm-proposal": {
+        const prop = session.pendingProposal;
+        if (!prop || prop.operationId !== act.operationId) {
+          throw Error("Предложение устарело или уже обработано.");
+        }
+        if (prop.baseMismatch && !act.acceptBaseMismatch) {
+          throw Error(
+            "Импортирована другая база. Подтвердите замену базы явно.",
+          );
+        }
+        const sheet = currentPriceSheet();
+        const committed = applyCommitStep(session, {
+          operationId: act.operationId,
+          expectedVersion: act.expectedVersion,
+          actionLabel: prop.actionLabel,
+          before: prop.before,
+          after: prop.after,
+          proposed: prop.proposed,
+          confirmed: act.confirmed,
+          league: sheet.league,
+          rates: sheet.rates,
+          calcVersion: "1.0",
+          forecast: prop.forecast,
+        });
+        if (!committed.ok) throw Error(committed.reason);
+
+        const nextSession = committed.session;
+        const latestStep = nextSession.steps[nextSession.steps.length - 1];
+        if (options.goCall && latestStep && !committed.duplicated) {
+          const {
+            steps: _steps,
+            pendingProposal: _pending,
+            ...stateBody
+          } = nextSession;
+          const dbRes = await options.goCall<{
+            version: number;
+            duplicated: boolean;
+            steps: CraftStepRecord[];
+          }>("craft_commit_step", {
+            commit: {
+              sessionId: nextSession.id,
+              expectedVersion: act.expectedVersion,
+              league: sheet.league,
+              catalogPatch: nextSession.catalogPatch,
+              state: stateBody,
+              step: latestStep,
+            },
+          });
+          session = {
+            ...nextSession,
+            version: dbRes.version,
+            steps: dbRes.steps,
+          };
+        } else {
+          session = nextSession;
+        }
+        plan = undefined;
+        comparison = undefined;
+        importError = undefined;
+        broadcast();
+        // Automatically recalculate route from the confirmed new item state if a goal is set!
+        if (session.goal.some((g) => g.priority === "required")) {
+          return runPlan();
+        }
+        return makeSnapshot();
+      }
+
+      case "edit-step": {
+        const edited = applyEditStep(session, act.operationId, act.confirmed);
+        if (!edited.ok) throw Error(edited.reason);
+        if (options.goCall) {
+          const dbRes = await options.goCall<{
+            version: number;
+            steps: CraftStepRecord[];
+          }>("craft_edit_step", {
+            sessionId: session.id,
+            operationId: act.operationId,
+            confirmed: act.confirmed,
+          });
+          session = {
+            ...edited.session,
+            version: dbRes.version,
+            steps: dbRes.steps,
+          };
+        } else {
+          session = edited.session;
+        }
+        return broadcast();
+      }
+
+      case "reset": {
+        cancelPlanJob();
+        const fresh = defaultSession(
+          session.item.baseId,
+          session.catalogPatch,
+          currentPriceSheet().league,
+        );
+        session = {
+          ...fresh,
+          version: session.version + 1,
+          goal: act.keepGoal ? session.goal : [],
+          steps: act.keepHistory ? session.steps : [],
+          limits: session.limits,
+          manualPrices: session.manualPrices,
+          basePrice: session.basePrice,
+          pinned: session.pinned,
+          collapsed: session.collapsed,
+        };
+        plan = undefined;
+        comparison = undefined;
+        errorMsg = undefined;
+        importError = undefined;
+        if (options.goCall && !act.keepHistory) {
+          await options.goCall("craft_reset", { sessionId: session.id }).catch(console.error);
+        }
+        persistSession();
+        return broadcast();
+      }
+    }
+  });
+
   window.once("closed", () => {
     ipcMain.removeHandler("craft");
+    ipcMain.removeHandler("craft-session");
     worker?.kill();
   });
+
+  return {
+    async handleCraftChecking() {
+      await ensureLoaded();
+      checking = true;
+      importError = undefined;
+      broadcast();
+    },
+    async handleCraftHotkey(text?: string, error?: string) {
+      await ensureLoaded();
+      checking = false;
+      if (error || !text) {
+        importError =
+          error ||
+          "Не получено описание вещи. Последнее подтверждённое состояние сохранено.";
+        broadcast();
+        return;
+      }
+      await handleImportProposal(text);
+    },
+    syncMarket() {
+      if (loadedFromDb) broadcast();
+    },
+    isPinned: () => session.pinned,
+    isCollapsed: () => session.collapsed,
+    pushSnapshot() {
+      broadcast();
+    },
+  };
 }

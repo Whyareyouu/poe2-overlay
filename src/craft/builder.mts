@@ -15,6 +15,11 @@ import { goalSources, checkGoal } from "./goal.mts";
 import { objective, evaluateGoal } from "./objective.mts";
 import { importItem } from "./import.mts";
 import { readJson } from "./schema.mts";
+import { oddsTable } from "./odds.mts";
+import { craftLimitsSchema, planCraft } from "./planner.mts";
+import { priceSheetSchema } from "./pricing.mts";
+import { compareStrategies } from "./strategies.mts";
+import { diffItems, proposeExpenses } from "./session.mts";
 import type { loadCatalog } from "./store.mts";
 
 const request = z.discriminatedUnion("kind", [
@@ -29,9 +34,30 @@ const request = z.discriminatedUnion("kind", [
     item: itemState,
     goal: objective,
   }),
+  z.strictObject({
+    kind: z.literal("odds"),
+    item: itemState,
+    goal: objective,
+    includeUnmodelled: z.boolean().optional(),
+  }),
+  z.strictObject({
+    kind: z.literal("plan"),
+    item: itemState,
+    goal: objective,
+    priceSheet: priceSheetSchema.optional(),
+    limits: craftLimitsSchema.optional(),
+  }),
+  z.strictObject({
+    kind: z.literal("diff-propose"),
+    before: itemState,
+    after: itemState,
+    priceSheet: priceSheetSchema,
+    plannedConsumables: z.array(z.string()).default([]),
+  }),
 ]);
 export type CraftRequest = z.infer<typeof request>;
 type Snapshot = ReturnType<typeof loadCatalog>;
+
 function catalog({ catalog: c, release, fallback }: Snapshot) {
   const bases = Object.keys(c.applicability)
     .filter((id) => !baseIssue(c, id))
@@ -160,16 +186,62 @@ function inspect(
   };
 }
 
+export type BuilderHooks = {
+  shouldCancel?: () => boolean;
+  onProgress?: (stage: string, done: number, total: number) => void;
+};
+
 export function createBuilder(snapshot: Snapshot) {
   let rules: Rules | undefined;
-  return (input: unknown) => {
+  const rulesForBase = (baseId: string) => {
+    if (rules?.b.id !== baseId) rules = rulesFor(snapshot.catalog, baseId);
+    return rules;
+  };
+  return (input: unknown, hooks: BuilderHooks = {}) => {
     const data = request.parse(input);
     if (data.kind === "catalog") return catalog(snapshot);
     if (data.kind === "import")
       return read(snapshot.catalog, data.text, data.baseId);
-    if (rules?.b.id !== data.item.baseId)
-      rules = rulesFor(snapshot.catalog, data.item.baseId);
-    return inspect(rules, data.item, data.goal);
+    if (data.kind === "diff-propose") {
+      const rBefore = rulesForBase(data.before.baseId);
+      const diff = diffItems(rBefore, data.before, data.after);
+      const rTarget = diff.baseChanged
+        ? rulesForBase(data.after.baseId)
+        : rBefore;
+      const proposed = diff.identical
+        ? []
+        : proposeExpenses(
+            rTarget,
+            data.priceSheet,
+            data.plannedConsumables,
+            diff.baseChanged,
+          );
+      return { kind: "diff-propose" as const, diff, proposed };
+    }
+    const r = rulesForBase(data.item.baseId);
+    if (data.kind === "inspect") return inspect(r, data.item, data.goal);
+    if (data.kind === "odds") {
+      return {
+        kind: "odds" as const,
+        ...oddsTable(r, data.item, data.goal, {
+          includeUnmodelled: data.includeUnmodelled ?? true,
+          shouldCancel: hooks.shouldCancel,
+          onProgress: (done, total) => hooks.onProgress?.("odds", done, total),
+        }),
+      };
+    }
+    const plan = planCraft(
+      r,
+      data.item,
+      data.goal,
+      data.priceSheet,
+      data.limits,
+      hooks,
+    );
+    const comparison = compareStrategies(plan.plans, {
+      budgetMode: data.limits?.budget !== undefined,
+    });
+    return { kind: "plan" as const, plan, comparison };
   };
 }
 export type CraftResponse = ReturnType<ReturnType<typeof createBuilder>>;
