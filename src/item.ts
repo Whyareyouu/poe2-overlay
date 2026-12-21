@@ -6,6 +6,8 @@ import {
 import bases from "../data/bases.json";
 import stats from "../data/trade-stats.json";
 import { isAffix, modCounts, partsFor, totals } from "./totals";
+import { plainText, textKey as key } from "./item-text.mts";
+export { plainText };
 export type Filter = {
   label: string;
   id: string;
@@ -71,8 +73,6 @@ const categories = new Map(
 );
 const byText = new Map<string, string[]>();
 const variants = new Map<string, string>();
-const key = (s: string) =>
-  s.toLowerCase().replace(/\s+/g, " ").replace(/\+#/g, "#").trim();
 for (const stat of stats) {
   const k = stat.id.split(".")[0] + "|" + key(stat.text);
   const ids = byText.get(k) ?? [];
@@ -233,13 +233,6 @@ export function weaponDps(
     pdps: Math.floor(phys),
     edps: Math.floor(ele),
   };
-}
-export function plainText(text: string) {
-  return text
-    .replace(/\r/g, "")
-    .replace(/\[([^\]|]+)\|([^\]]+)\]/g, "$2")
-    .replace(/\[([^\]]+)\]/g, "$1")
-    .trim();
 }
 export function parse(text: string): Parsed {
   const input = plainText(text);

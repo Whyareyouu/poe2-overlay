@@ -6,5 +6,8 @@
 - Портреты и иллюстрации классов и восхождений, иконки экипировки и валюты в главном окне взяты из ресурсов Path of Exile 2 через [PoE2DB](https://poe2db.tw/us/). Иллюстрация побережья создана с помощью ImageGen.
 - Названия, данные и элементы интерфейса Path of Exile 2 принадлежат Grinding Gear Games. Лицензии на программный код не передают права на игровые материалы.
 - Для разбора описаний используется [poe-item-parser](https://github.com/Path-of-Tools/poe-item-parser) (ISC, Petter Kaspersen).
+- В [каталоге крафта](tools/craft-catalog.md) используются [выгрузки RePoE для PoE 2](https://repoe-fork.github.io/poe2/). Код [экспортёра RePoE](https://github.com/repoe-fork/repoe) распространяется по MIT. Условия для выгруженных игровых данных отдельно указаны в [уведомлении RePoE](licenses/RePoE.LICENSE).
+- Списки механик и наблюдаемые веса получены из публичных [таблиц модификаторов PoE2DB](https://poe2db.tw/us/Modifiers). У сайта есть [описание происхождения весов](https://poe2db.tw/us/weightings) и [условия использования материалов](https://poe2db.tw/us/General_disclaimer). Для материалов вики указана CC BY-NC-SA 3.0, если не оговорено иное. Перед публичным распространением набора требуется отдельно проверить применимые условия PoE2DB и Grinding Gear Games. Импортёр читает данные без исполнения скриптов сайта.
+- Для проверки JSON используются [jsonc-parser](licenses/jsonc-parser.LICENSE) и [Zod](licenses/zod.LICENSE), обе библиотеки распространяются по MIT.
 
 This product isn't affiliated with or endorsed by Grinding Gear Games in any way.
