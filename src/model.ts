@@ -37,6 +37,9 @@ export type Panel = {
   revision?: number;
 };
 export type Bridge = {
+  craft: (
+    request: import("./craft/builder.mts").CraftRequest,
+  ) => Promise<import("./craft/builder.mts").CraftResponse>;
   listen: (fn: (panel: Panel) => void) => void;
   save: (s: Settings, key: string, remove: boolean) => Promise<void>;
   account: (

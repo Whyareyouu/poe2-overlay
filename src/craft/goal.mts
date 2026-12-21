@@ -130,15 +130,19 @@ export function checkGoal(r: Rules, item: ItemState, targets: Target[]) {
     : { status: "possible" as const, reason: "Свойства совместимы." };
 }
 
-export function goalOptions(r: Rules, item: ItemState) {
-  const issue = stateIssue(r, item);
-  if (issue) return issue;
+export function goalSources(r: Rules) {
   const mods = [...r.normal, ...r.desecrated, ...r.corrupted].map(
     (modId) => ({ modId }) as Target,
   );
   for (const [via, rule] of r.guaranteed)
     for (const modId of rule.mods) mods.push({ modId, via });
-  return mods
+  return mods;
+}
+
+export function goalOptions(r: Rules, item: ItemState) {
+  const issue = stateIssue(r, item);
+  if (issue) return issue;
+  return goalSources(r)
     .map((t) => ({ ...t, ...checkGoal(r, item, [t]) }))
     .filter((x) => x.status !== "blocked" && x.status !== "unknown");
 }

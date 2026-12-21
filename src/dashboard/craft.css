@@ -1,0 +1,164 @@
+@scope (.dashboard .craft) {
+  :scope {
+    overflow-wrap: anywhere;
+  }
+  .craft-base,
+  .craft-columns,
+  .craft-body,
+  .craft-group,
+  .craft-form,
+  .craft-filters {
+    display: grid;
+    gap: 14px;
+  }
+  .craft-base {
+    grid-template-columns: 1fr 1.6fr 78px 110px 108px;
+    padding: 16px 20px;
+    margin-bottom: 18px;
+    align-items: end;
+  }
+  .craft-columns {
+    grid-template-columns: minmax(0, 0.94fr) minmax(0, 1.06fr);
+    align-items: start;
+    gap: 18px;
+  }
+  .craft-body {
+    padding: 20px;
+    line-height: 1.45;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .craft-body h3 {
+    margin-bottom: 5px;
+  }
+  label,
+  small {
+    display: block;
+    color: var(--muted);
+    font-size: 13px;
+  }
+  small {
+    margin-top: 4px;
+  }
+  input:not([type="checkbox"]),
+  select,
+  textarea {
+    width: 100%;
+    min-width: 0;
+    height: 36px;
+    font: 14px "Segoe UI";
+    color: #eee7da;
+    background: #121313;
+    border: 1px solid #494237;
+    border-radius: 3px;
+    padding: 5px 8px;
+  }
+  label:not(.row) > input,
+  label > select {
+    margin-top: 5px;
+  }
+  textarea {
+    min-height: 200px;
+    font:
+      13px/1.5 Consolas,
+      monospace;
+    resize: vertical;
+  }
+  .craft-group {
+    border-top: 1px solid var(--line);
+    padding-top: 16px;
+    gap: 10px;
+  }
+  .craft-group select {
+    width: auto;
+    max-width: 50%;
+  }
+  .craft-group .row {
+    flex-wrap: wrap;
+  }
+  .craft-group .grow {
+    font-size: 15px;
+    line-height: 1.45;
+  }
+  .plain.gold {
+    font-size: 14px;
+  }
+  .craft-roll {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .craft-roll input:not([type="checkbox"]) {
+    width: 115px;
+    flex-shrink: 0;
+  }
+  .row .grow {
+    min-width: 0;
+  }
+  .craft-body dl {
+    margin: 0;
+  }
+  .craft-body dl div {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 0;
+    border-top: 1px solid var(--line);
+    font-size: 14px;
+  }
+  dd {
+    color: var(--gold);
+    margin: 0;
+  }
+  dialog {
+    width: min(610px, 94vw);
+    max-height: 92vh;
+  }
+  .craft-filters {
+    grid-template-columns: 1.6fr 1fr 1fr;
+    gap: 8px;
+  }
+  .craft-options {
+    height: clamp(130px, 28vh, 285px);
+    overflow: auto;
+    border: 1px solid var(--line);
+    background: #121313;
+  }
+  .craft-options .plain,
+  .craft-options p {
+    display: block;
+    width: 100%;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--line);
+    font: 14px/1.35 "Segoe UI";
+  }
+  .craft-options .plain:hover,
+  .craft-options [aria-pressed="true"] {
+    background: #3a3123;
+    color: var(--gold);
+  }
+  .btn:disabled {
+    opacity: 0.55;
+  }
+  @media (max-width: 1150px) {
+    .craft-base {
+      grid-template-columns: 1fr 1.35fr 74px 95px 94px;
+      gap: 8px;
+      padding: 12px;
+    }
+    .craft-body {
+      padding: 14px;
+    }
+    .phead {
+      margin: 0 12px;
+    }
+    h2 {
+      font-size: 18px;
+    }
+  }
+  @media (max-width: 930px) {
+    .craft-columns {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+}

@@ -20,6 +20,7 @@ import { Settings } from "../Settings";
 import { Character } from "./Character";
 import { Trades } from "./Trades";
 import { Campaign } from "./Campaign";
+import { Craft } from "./Craft";
 import { Corners, Heading, Modal, useStored } from "./shared";
 import { examples, parseHero, type Account, type Hero } from "./profile";
 import "./dashboard.css";
@@ -118,7 +119,7 @@ export function Dashboard({ p }: { p: Panel }) {
   }
   function nav(key: Page) {
     const [text, Icon] = pages[key],
-      locked = key === "craft" || key === "build";
+      locked = key === "build";
     return (
       <button
         aria-current={page === key ? "page" : undefined}
@@ -215,7 +216,8 @@ export function Dashboard({ p }: { p: Panel }) {
         {page === "campaign" && (
           <Campaign key={hero.name} owner={demo ? "guest" : hero.name} />
         )}
-        {(page === "craft" || page === "build") && (
+        {page === "craft" && <Craft />}
+        {page === "build" && (
           <>
             <Heading title="Помощники" />
             <section className="empty panel">
@@ -225,10 +227,7 @@ export function Dashboard({ p }: { p: Panel }) {
               </div>
               <div className="label">В разработке</div>
               <h1>{title}</h1>
-              <p>
-                Здесь появится помощник по{" "}
-                {page === "craft" ? "созданию предметов" : "сборке персонажа"}.
-              </p>
+              <p>Здесь появится помощник по сборке персонажа.</p>
               <button className="btn" onClick={() => navigate("character")}>
                 <ArrowLeft size={17} />К персонажу
               </button>

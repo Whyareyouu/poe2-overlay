@@ -1,4 +1,5 @@
 import { PoeAccount } from "./account";
+import { registerCraft } from "./craft";
 import type { Book } from "../src/price";
 import { example, validate } from "./config";
 import { readFileSync, existsSync, writeFileSync, renameSync } from "node:fs";
@@ -369,6 +370,7 @@ function launch() {
   });
   ipcMain.on("settings", () => showDashboard(true));
   preferences = windowFor(false);
+  registerCraft(preferences);
   overlay = windowFor(true);
   // Only a manual move emits will-move. Ignore the initial mouse press
   // if Windows has already started dragging when the Go event arrives.

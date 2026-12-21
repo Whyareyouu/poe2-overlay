@@ -17,7 +17,7 @@ app.disableHardwareAcceleration();
 const timeout = setTimeout(() => {
   console.error("Smoke test timed out");
   app.exit(1);
-}, 30000);
+}, 50000);
 app
   .whenReady()
   .then(async () => {
@@ -49,6 +49,7 @@ app
         sandbox: true,
       },
     });
+    require(join(root, "out/craft.cjs")).registerCraft(w);
     const ready = once(ipcMain, "ready");
     w.webContents.on("console-message", (d) => {
       if (d.level === "error") console.error(d.message);
@@ -291,16 +292,71 @@ app
         await check('document.querySelector(".step.done")!==null');
         await click("Завершить этап");
         await capture("campaign");
-        for (const helper of ["craft", "build"]) {
-          await page(helper);
-          await check('document.body.innerText.includes("В РАЗРАБОТКЕ")');
-          await capture(helper);
-          await click("К персонажу");
-        }
+        await page("craft");
+        const waitCraft = async (condition) => {
+          for (let n = 0; n < 150; n++) {
+            if (await w.webContents.executeJavaScript(condition)) return;
+            await new Promise((resolve) => setTimeout(resolve, 80));
+          }
+          assert.fail(
+            await w.webContents.executeJavaScript(
+              "document.querySelector('.craft').innerText",
+            ),
+          );
+        };
+        await waitCraft('document.body.innerText.includes("Задайте цель")');
+        const fill = (selector, value) =>
+          press(`(() => {
+          const el=document.querySelector(${JSON.stringify(selector)});
+          Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el),"value").set.call(el,${JSON.stringify(value)});
+          el.dispatchEvent(new Event(el.tagName==="SELECT"?"change":"input",{bubbles:true}));
+        })()`);
+        await click("Импорт предмета");
+        await fill(
+          "dialog textarea",
+          readFileSync("tools/craft-bow.txt", "utf8"),
+        );
+        await click("Проверить и применить");
+        await waitCraft(
+          'document.querySelector(".craft dl")?.innerText.includes("70")',
+        );
+        await click("Условие");
+        await click("Итоговый показатель");
+        await fill("dialog select", "pdps");
+        await fill("dialog input", "70");
+        await press('document.querySelector("dialog form > button").click()');
+        await waitCraft('document.body.innerText.includes("Цель достигнута")');
+        await click("Условие");
+        await fill('dialog input[type="search"]', "LocalIncreasedAttackSpeed4");
+        await press('document.querySelector(".craft-options button").click()');
+        await capture("craft-condition");
+        await press('document.querySelector("dialog form > button").click()');
+        await waitCraft(
+          'document.body.innerText.includes("Есть противоречие")',
+        );
+        await capture("craft");
+        await fill(".craft-base select", "Boots");
+        await waitCraft(
+          'document.body.innerText.includes("Показатель недоступен")',
+        );
+        await page("build");
+        await check('document.body.innerText.includes("В РАЗРАБОТКЕ")');
+        await capture("build");
+        await click("К персонажу");
 
         w.setContentSize(800, 600);
-        for (const section of ["character", "trades", "campaign", "settings"]) {
+        for (const section of [
+          "character",
+          "trades",
+          "campaign",
+          "craft",
+          "settings",
+        ]) {
           await page(section);
+          if (section === "craft")
+            await waitCraft(
+              'document.body.innerText.includes("Показатель недоступен")',
+            );
           await check(
             'document.querySelector("main").scrollWidth<=document.querySelector("main").clientWidth+1',
           );

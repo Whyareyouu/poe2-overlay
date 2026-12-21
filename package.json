@@ -12,7 +12,7 @@
     "test": "vitest run",
     "smoke": "electron tests/desktop.cjs",
     "backend": "go build -o bin/lens.exe ./cmd/lens",
-    "desktop": "esbuild electron/*.ts --bundle --platform=node --format=cjs --packages=external --out-extension:.js=.cjs --outdir=out",
+    "desktop": "esbuild electron/*.ts --bundle --platform=node --format=cjs --packages=external --out-extension:.js=.cjs --outdir=out && esbuild src/craft/worker.mts --bundle --platform=node --format=cjs --external:zod --external:jsonc-parser --external:poe-item-parser --outfile=out/craft-worker.cjs",
     "build": "npm run check && npm run backend && npm run desktop && vite build",
     "start": "npm run build && electron .",
     "pack": "npm run build && electron-builder --win nsis --x64"

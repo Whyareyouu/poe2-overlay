@@ -129,6 +129,16 @@ for (const name of ["fire", "cold", "lightning", "chaos"]) {
     if (name !== other)
       parts.set(name + "_and_" + other + "_damage_resistance_%", [name, other]);
 }
+export function availableTotals(ids: Iterable<string>) {
+  const keys = new Set(Array.from(ids).flatMap((id) => parts.get(id) ?? []));
+  if (["strength", "dexterity", "intelligence"].some((key) => keys.has(key)))
+    keys.add("attributes");
+  if (["fire", "cold", "lightning"].some((key) => keys.has(key)))
+    keys.add("elementalResistance");
+  if (keys.has("elementalResistance") || keys.has("chaos"))
+    keys.add("resistance");
+  return keys;
+}
 function combined(stats: Record<string, number>): Record<string, number> {
   const sums = sumParts(
     Object.entries(stats).map(([id, min]) => ({ parts: parts.get(id), min })),

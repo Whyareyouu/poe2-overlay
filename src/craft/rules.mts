@@ -81,12 +81,7 @@ function normalized(s: string) {
   return plainText(s).replaceAll("—", "-").split("\n").sort().join("\n");
 }
 
-// Compile once per base. Page-wide observations alone cannot override its tag exclusions.
-export function rulesFor(c: Catalog, baseId: string) {
-  const b = forBase(c, baseId);
-  const { tags } = b.base,
-    { mods } = c.data,
-    cls = b.classId;
+function classRules(cls: string, tags: string[]) {
   const armour = tags.includes("armour"),
     martial = tags.includes("weapon");
   const caster = ["Staff", "Wand", "Sceptre"].includes(cls);
@@ -97,6 +92,58 @@ export function rulesFor(c: Catalog, baseId: string) {
     gem = cls === "Active Skill Gem",
     tablet = cls === "TowerAugmentation";
   const magicOnly = tags.includes("flask") || cls === "Relic";
+  const hasAffixRules =
+    equipment ||
+    magicOnly ||
+    tablet ||
+    jewel ||
+    ["Map", "ExpeditionLogbook", "UltimatumKey", "AssassinCoin"].includes(cls);
+  return {
+    armour,
+    martial,
+    caster,
+    jewellery,
+    equipment,
+    jewel,
+    gem,
+    tablet,
+    magicOnly,
+    hasAffixRules,
+  };
+}
+
+export function baseIssue(c: Catalog, baseId: string) {
+  const base = c.data.base_items[baseId];
+  const { classId: cls, pool } = c.applicability[baseId];
+  const { gem, hasAffixRules } = classRules(cls, base.tags);
+  if (
+    base.release_state !== "released" ||
+    cls === "HiddenItem" ||
+    !base.name ||
+    base.name.includes("[DNT]")
+  )
+    return unknown("Для этой базы не подтверждён обычный крафт.");
+  if (!gem && (!(pool.mods.prefix || pool.mods.suffix) || !hasAffixRules))
+    return unknown("Правила класса не подтверждены.");
+}
+
+// Compile once per base. Page-wide observations alone cannot override its tag exclusions.
+export function rulesFor(c: Catalog, baseId: string) {
+  const b = forBase(c, baseId);
+  const { tags } = b.base,
+    { mods } = c.data,
+    cls = b.classId;
+  const {
+    armour,
+    martial,
+    caster,
+    jewellery,
+    equipment,
+    jewel,
+    gem,
+    tablet,
+    magicOnly,
+  } = classRules(cls, tags);
   const normal = new Set(b.normal.map((x) => x.modId));
   const corrupted = new Set(
     Object.values(b.otherPools.corrupted ?? {}).flatMap(Object.keys),
@@ -163,24 +210,10 @@ export function rulesFor(c: Catalog, baseId: string) {
           : equipment
             ? "Weapon"
             : undefined;
-  const hasAffixRules =
-    equipment ||
-    magicOnly ||
-    tablet ||
-    jewel ||
-    ["Map", "ExpeditionLogbook", "UltimatumKey", "AssassinCoin"].includes(cls);
-  let support: Problem | undefined;
-  if (c.data.manifest.patch !== rulesPatch)
-    support = unknown("Правила не проверены для этой версии каталога.");
-  else if (
-    b.base.release_state !== "released" ||
-    cls === "HiddenItem" ||
-    !b.base.name ||
-    b.base.name.includes("[DNT]")
-  )
-    support = unknown("Для этой базы не подтверждён обычный крафт.");
-  else if (!gem && (!normal.size || !hasAffixRules))
-    support = unknown("Правила класса не подтверждены.");
+  const support =
+    c.data.manifest.patch !== rulesPatch
+      ? unknown("Правила не проверены для этой версии каталога.")
+      : baseIssue(c, baseId);
   return {
     c,
     b,
@@ -343,7 +376,11 @@ export function combinationIssue(r: Rules, item: ItemState) {
       return blocked("Ожидался префикс или суффикс.");
     for (const group of m.groups) {
       if (families.has(group))
-        return blocked("Конфликт семейства " + group + ".");
+        return blocked(
+          "Конфликт семейства " +
+            group +
+            ". Оставьте одно свойство этого семейства. Закреплённый аффикс заменить нельзя.",
+        );
       families.add(group);
     }
     if (m.domain === "desecrated" || a.desecrated) {
@@ -362,7 +399,7 @@ export function combinationIssue(r: Rules, item: ItemState) {
         cap.prefix +
         "/" +
         cap.suffix +
-        ").",
+        "). Сократите число свойств на переполненной стороне.",
     );
 }
 
