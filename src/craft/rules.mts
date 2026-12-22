@@ -535,15 +535,25 @@ export function limits(r: Rules, item: ItemState) {
   };
 }
 
+const effectivePoolCache = new WeakMap<Rules, Map<string, Set<string>>>();
+const cachedPoolTags = new WeakMap<Set<string>, string>();
+
 export function effectiveNormalIds(r: Rules, item: ItemState): Set<string> {
   const activeInf = activeInfluenceTags(item);
   if (!activeInf.length && !r.extraNormal.size) return r.normal;
+  const tagKey = (r.extraNormal.size ? "extra|" : "") + [...activeInf].sort().join(",");
+  let byTag = effectivePoolCache.get(r);
+  if (!byTag) effectivePoolCache.set(r, (byTag = new Map()));
+  const hit = byTag.get(tagKey);
+  if (hit) return hit;
   const all = new Set(r.normal);
   for (const id of r.extraNormal) all.add(id);
   for (const tag of activeInf) {
     const infPool = r.influencePools.get(tag);
     if (infPool) for (const id of infPool) all.add(id);
   }
+  byTag.set(tagKey, all);
+  cachedPoolTags.set(all, "eff:" + tagKey);
   return all;
 }
 
@@ -906,14 +916,13 @@ function additionCheck(r: Rules, item: ItemState) {
 const poolCache = new WeakMap<Rules, Map<string, string[]>>();
 function poolKey(
   item: ItemState,
-  ids: Set<string>,
-  r: Rules,
+  poolTag: string | number,
   minimum: number,
   side?: Side,
   lich?: string,
 ) {
   return JSON.stringify([
-    ids === r.normal ? 0 : ids === r.desecrated ? 1 : ids === r.corrupted ? 2 : -1,
+    poolTag,
     item.rarity,
     item.ilvl,
     item.hidden?.side,
@@ -941,13 +950,21 @@ export function pool(
   side?: Side,
   lich?: string,
 ): string[] {
-  const shared =
-    ids === r.normal || ids === r.desecrated || ids === r.corrupted;
+  const poolTag =
+    ids === r.normal
+      ? 0
+      : ids === r.desecrated
+        ? 1
+        : ids === r.corrupted
+          ? 2
+          : ids instanceof Set
+            ? cachedPoolTags.get(ids)
+            : undefined;
   let cache: Map<string, string[]> | undefined, key: string | undefined;
-  if (shared) {
+  if (poolTag !== undefined) {
     cache = poolCache.get(r);
     if (!cache) poolCache.set(r, (cache = new Map()));
-    key = poolKey(item, ids as Set<string>, r, minimum, side, lich);
+    key = poolKey(item, poolTag, minimum, side, lich);
     const hit = cache.get(key);
     if (hit) return [...hit];
   }

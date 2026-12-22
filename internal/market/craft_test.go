@@ -86,4 +86,32 @@ func TestCraftHistoryAtomicIdempotentAndReload(t *testing.T) {
 	if loaded.Version != 3 || len(loaded.Steps) != 1 || loaded.Steps[0].Confirmed[0].Quantity != 2 {
 		t.Fatalf("unexpected reloaded session: %+v", loaded)
 	}
+
+	// 6. Save a second project and verify ListCraftSessions returns both.
+	if _, err := reopened.SaveCraftSession(CraftSessionRecord{
+		ID:           "proj-boots",
+		Version:      1,
+		League:       "Standard",
+		CatalogPatch: "1.0.0.5.3",
+		State:        json.RawMessage(`{"title":"Ботинки ES","item":{"baseId":"Boots1"}}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	list, err := reopened.ListCraftSessions()
+	if err != nil || len(list) != 2 {
+		t.Fatalf("expected 2 projects, got %d (%v)", len(list), err)
+	}
+
+	// 7. UndoLastCraftStep atomically removes the step and restores before_json!
+	undone, err := reopened.UndoLastCraftStep("active")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(undone.Steps) != 0 || undone.Version != 4 {
+		t.Fatalf("unexpected undo result: %+v", undone)
+	}
+	afterUndo, err := reopened.LoadCraftSession("active")
+	if err != nil || len(afterUndo.Steps) != 0 || afterUndo.Version != 4 {
+		t.Fatalf("unexpected state after undo: %+v %v", afterUndo, err)
+	}
 }

@@ -14,7 +14,7 @@ import {
 } from "./rules.mts";
 import type { Request } from "./transition.mts";
 
-export const ODDS_ENGINE_VERSION = "1.1";
+export const ODDS_ENGINE_VERSION = "1.2";
 
 const CATALYSING_OMEN = currency("OmenOnExaltConsumeQuality");
 
@@ -45,6 +45,7 @@ const limitsDefault = {
 
 export type OddsLimits = Partial<typeof limitsDefault> & {
   seed?: number;
+  allowIntervalWeights?: boolean;
   shouldCancel?: () => boolean;
   onProgress?: (done: number, total: number) => void;
 };
@@ -52,6 +53,7 @@ export type OddsLimits = Partial<typeof limitsDefault> & {
 export type OddsSource =
   | "guaranteed"
   | "community_weights"
+  | "interval_weights"
   | "simulation"
   | "gap";
 
@@ -94,6 +96,8 @@ export type Odds = {
   engineVersion: string;
   catalogPatch: string;
   aborted?: boolean;
+  missingWeightMods?: string[];
+  weightBounds?: { low: number; high: number };
 };
 
 export type OddsRow = {
@@ -174,6 +178,101 @@ export function weightCoverage(r: Rules) {
   return { total, weighted, complete: total > 0 && weighted === total };
 }
 
+// Conservative weight bounds [wLo, wMid, wHi] inferred from known normal weights
+// on the same side of the base when PoE2DB emits placeholder 1/null weights.
+const sideWeightCache = new WeakMap<
+  Rules,
+  Map<string, { lo: number; mid: number; hi: number }>
+>();
+export function sideWeightRange(
+  r: Rules,
+  side?: string,
+): { lo: number; mid: number; hi: number } {
+  const key = side ?? "all";
+  let cache = sideWeightCache.get(r);
+  if (!cache) sideWeightCache.set(r, (cache = new Map()));
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const known = r.b.normal
+    .filter(
+      (t) =>
+        (!side || t.side === side) &&
+        typeof t.weight?.value === "number" &&
+        t.weight.value > 1,
+    )
+    .map((t) => t.weight!.value)
+    .sort((a, b) => a - b);
+  let res: { lo: number; mid: number; hi: number };
+  if (!known.length) {
+    res = { lo: 100, mid: 500, hi: 1000 };
+  } else {
+    const q = (p: number) =>
+      known[Math.min(known.length - 1, Math.floor((known.length - 1) * p))];
+    const lo = Math.max(50, Math.min(q(0.1), 250));
+    const mid = Math.max(lo, q(0.5));
+    const hi = Math.max(mid, Math.min(q(0.95), 2000));
+    res = { lo, mid, hi };
+  }
+  cache.set(key, res);
+  return res;
+}
+
+export type DistributionDetail = {
+  weights: number[];
+  estimated: boolean;
+  missingMods: string[];
+  rawWeights?: Array<number | null>;
+  range?: { lo: number; mid: number; hi: number };
+};
+
+export function distributionWithBounds(
+  r: Rules,
+  step: string,
+  options: string[],
+  allowIntervalWeights = false,
+): DistributionDetail | Problem {
+  if (step === "remove" || step === "fracture" || step === "flux") {
+    return {
+      weights: options.map(() => 1 / options.length),
+      estimated: false,
+      missingMods: [],
+    };
+  }
+  if (step !== "add" && step !== "forgemark") {
+    return unknown("Вероятности шага «" + step + "» не подтверждены.");
+  }
+  const raw = options.map((id) => weightOf(r, id));
+  const missing = options.filter((_, i) => !raw[i] || raw[i]! <= 0);
+  if (missing.length && !allowIntervalWeights) {
+    return unknown(
+      "Нет веса выпадения для " +
+        missing.slice(0, 3).join(", ") +
+        (missing.length > 3 ? " и ещё " + (missing.length - 3) : "") +
+        ". Пул нельзя нормировать.",
+    );
+  }
+  if (!missing.length) {
+    const sum = raw.reduce<number>((s, w) => s + w!, 0);
+    return {
+      weights: raw.map((w) => w! / sum),
+      estimated: false,
+      missingMods: [],
+    };
+  }
+  const sides = new Set(options.map((id) => r.mods[id]?.generation_type));
+  const side = sides.size === 1 ? [...sides][0] : undefined;
+  const range = sideWeightRange(r, side);
+  const filled = raw.map((w) => (w && w > 0 ? w : range.mid));
+  const sum = filled.reduce((s, w) => s + w, 0);
+  return {
+    weights: filled.map((w) => w / sum),
+    estimated: true,
+    missingMods: missing,
+    rawWeights: raw,
+    range,
+  };
+}
+
 // Probabilities of the next random choice. Removal, fracturing and Flux pick any
 // eligible affix with equal chance; new affixes follow the base spawn weights.
 export function distribution(
@@ -181,21 +280,8 @@ export function distribution(
   step: string,
   options: string[],
 ): number[] | Problem {
-  if (step === "remove" || step === "fracture" || step === "flux")
-    return options.map(() => 1 / options.length);
-  if (step !== "add")
-    return unknown("Вероятности шага «" + step + "» не подтверждены.");
-  const weights = options.map((id) => weightOf(r, id));
-  const missing = options.filter((_, i) => !weights[i] || weights[i]! <= 0);
-  if (missing.length)
-    return unknown(
-      "Нет веса выпадения для " +
-        missing.slice(0, 3).join(", ") +
-        (missing.length > 3 ? " и ещё " + (missing.length - 3) : "") +
-        ". Пул нельзя нормировать.",
-    );
-  const sum = weights.reduce<number>((s, w) => s + w!, 0);
-  return weights.map((w) => w! / sum);
+  const res = distributionWithBounds(r, step, options, false);
+  return "status" in res ? res : res.weights;
 }
 
 // Standalone weighted step evaluator for arbitrary outcome tables (used in
@@ -298,14 +384,37 @@ function rerolled(item: ItemState, req: Request, ids: string[]): ItemState {
   };
 }
 
-export type Leaf = { p: number; item?: ItemState; outcome?: string };
+export type Leaf = {
+  p: number;
+  pLo?: number;
+  pHi?: number;
+  estimated?: boolean;
+  item?: ItemState;
+  outcome?: string;
+};
+
+type StepContext = {
+  allowIntervalWeights?: boolean;
+  missingWeightMods?: Set<string>;
+};
 
 function nextStep(
   r: Rules,
   item: ItemState,
   req: Request,
   result: ReturnType<typeof action>,
-): Leaf | Problem | { options: string[]; weights: number[]; step: string } {
+  ctx?: StepContext,
+):
+  | Leaf
+  | Problem
+  | {
+      options: string[];
+      weights: number[];
+      step: string;
+      estimated: boolean;
+      rawWeights?: Array<number | null>;
+      range?: { lo: number; mid: number; hi: number };
+    } {
   if (result.status === "applied") return { p: 1, item: result.item };
   if (result.status === "terminal") return { p: 1, outcome: result.outcome };
   if (result.status !== "ready") return result;
@@ -317,9 +426,24 @@ function nextStep(
       "Влияние Omen of Catalysing Exaltation на веса модификаторов не подтверждено в текущем снимке каталога — расчёт шанса невозможен (показаны только направление и расход качества).",
     );
   }
-  const weights = distribution(r, result.step, result.options);
-  if ("status" in weights) return weights;
-  return { options: result.options, weights, step: result.step };
+  const dist = distributionWithBounds(
+    r,
+    result.step,
+    result.options,
+    ctx?.allowIntervalWeights ?? false,
+  );
+  if ("status" in dist) return dist;
+  if (dist.estimated && ctx?.missingWeightMods) {
+    for (const id of dist.missingMods) ctx.missingWeightMods.add(id);
+  }
+  return {
+    options: result.options,
+    weights: dist.weights,
+    step: result.step,
+    estimated: dist.estimated,
+    rawWeights: dist.rawWeights,
+    range: dist.range,
+  };
 }
 
 export function enumerateAction(
@@ -328,12 +452,19 @@ export function enumerateAction(
   req: Request,
   budget: number,
   shouldCancel?: () => boolean,
+  ctx?: StepContext,
 ): Leaf[] | Problem | "large" | "cancelled" {
   const leaves: Leaf[] = [];
   let calls = 0,
     problem: Problem | undefined,
     cancelled = false;
-  const visit = (outcomes: string[], p: number) => {
+  const visit = (
+    outcomes: string[],
+    p: number,
+    pLo: number,
+    pHi: number,
+    est: boolean,
+  ) => {
     if (problem || cancelled || calls > budget) return;
     if (shouldCancel?.()) {
       cancelled = true;
@@ -341,15 +472,53 @@ export function enumerateAction(
     }
     calls++;
     const result = action(r, item, { ...req, outcomes });
-    const step = nextStep(r, item, req, result);
+    const step = nextStep(r, item, req, result, ctx);
     if ("status" in step) problem = step;
-    else if ("options" in step)
-      step.options.forEach((id, i) =>
-        visit([...outcomes, id], p * step.weights[i]),
-      );
-    else leaves.push({ p, item: step.item, outcome: step.outcome });
+    else if ("options" in step) {
+      if (step.estimated && step.rawWeights && step.range) {
+        const { lo, hi } = step.range;
+        const knownSum = step.rawWeights.reduce<number>(
+          (s, w) => s + (w && w > 0 ? w : 0),
+          0,
+        );
+        const missingCount = step.rawWeights.filter((w) => !w || w <= 0).length;
+        step.options.forEach((id, i) => {
+          const w = step.rawWeights![i];
+          const isMiss = !w || w <= 0;
+          const ownLo = isMiss ? lo : w;
+          const ownHi = isMiss ? hi : w;
+          const otherMiss = isMiss ? missingCount - 1 : missingCount;
+          const otherKnown = isMiss ? knownSum : knownSum - w;
+          const probLo = ownLo / (ownLo + otherKnown + otherMiss * hi);
+          const probHi = ownHi / (ownHi + otherKnown + otherMiss * lo);
+          visit(
+            [...outcomes, id],
+            p * step.weights[i],
+            pLo * probLo,
+            pHi * probHi,
+            true,
+          );
+        });
+      } else {
+        step.options.forEach((id, i) =>
+          visit(
+            [...outcomes, id],
+            p * step.weights[i],
+            pLo * step.weights[i],
+            pHi * step.weights[i],
+            est,
+          ),
+        );
+      }
+    } else
+      leaves.push({
+        p,
+        ...(est ? { pLo, pHi, estimated: true } : {}),
+        item: step.item,
+        outcome: step.outcome,
+      });
   };
-  visit([], 1);
+  visit([], 1, 1, 1, false);
   if (cancelled) return "cancelled";
   return problem ?? (calls > budget ? "large" : leaves);
 }
@@ -359,13 +528,16 @@ export function sampleAction(
   item: ItemState,
   req: Request,
   rng: Random,
+  ctx?: StepContext,
 ): Leaf | Problem {
   const outcomes: string[] = [];
+  let estimated = false;
   for (;;) {
     const result = action(r, item, { ...req, outcomes });
-    const step = nextStep(r, item, req, result);
+    const step = nextStep(r, item, req, result, ctx);
     if ("status" in step) return step;
-    if (!("options" in step)) return step;
+    if (!("options" in step)) return estimated ? { ...step, estimated: true } : step;
+    if (step.estimated) estimated = true;
     let x = rng(),
       i = 0;
     while (i < step.options.length - 1 && (x -= step.weights[i]) > 0) i++;
@@ -541,12 +713,26 @@ export function actionOdds(
   const event = `Достичь цели за один шаг: ${actionName}${omenLabel}`;
 
   const sensitive = valueSensitive(goal);
-  let leaves = enumerateAction(r, item, req, budget, options.shouldCancel);
+  const missingWeightMods = new Set<string>();
+  const stepCtx: StepContext = {
+    allowIntervalWeights: options.allowIntervalWeights ?? false,
+    missingWeightMods,
+  };
+  let leaves = enumerateAction(
+    r,
+    item,
+    req,
+    budget,
+    options.shouldCancel,
+    stepCtx,
+  );
   if (leaves === "cancelled") return unknown("Расчёт отменён.");
   let exact = true;
   let aborted = false;
+  let monteCarloLeaves = false;
   if (leaves === "large") {
     exact = false;
+    monteCarloLeaves = true;
     const drawn: Leaf[] = [];
     for (let i = 0; i < samples; i++) {
       if (options.shouldCancel?.()) {
@@ -554,7 +740,7 @@ export function actionOdds(
         break;
       }
       if (options.onProgress && i % 50 === 0) options.onProgress(i, samples);
-      const leaf = sampleAction(r, item, req, rng);
+      const leaf = sampleAction(r, item, req, rng, stepCtx);
       if ("status" in leaf) return leaf;
       drawn.push({ ...leaf, p: 1 });
     }
@@ -565,6 +751,9 @@ export function actionOdds(
   if ("status" in leaves) return leaves;
 
   let success = 0,
+    successLo = 0,
+    successHi = 0,
+    processedWeight = 0,
     progress = 0,
     loseCondition = 0,
     loseProtected = 0,
@@ -573,7 +762,10 @@ export function actionOdds(
     wanted = 0,
     unwanted = 0,
     count = 0,
-    successes = 0;
+    successes = 0,
+    stratifiedVar = 0,
+    stratifiedWeightSq = 0;
+  const usedIntervalWeights = missingWeightMods.size > 0;
 
   const hadMet = start.metGroups.some(Boolean);
   const hadProtMet = start.protectedMetGroups.some(Boolean);
@@ -583,6 +775,7 @@ export function actionOdds(
       break;
     }
     const leaf = leaves[idx];
+    processedWeight += leaf.p;
     if (!leaf.item) {
       count++;
       const lost = hadMet;
@@ -601,6 +794,7 @@ export function actionOdds(
     }
     if (variants) {
       const p = leaf.p / variants.length;
+      let leafMetCount = 0;
       for (const variant of variants) {
         const state = goalProgress(r, variant, goal);
         if (!state) return unknown("Не удалось рассчитать итоговую вещь.");
@@ -611,7 +805,10 @@ export function actionOdds(
           (was, g) => was && !state.metGroups[g],
         );
         const br = !state.met && isGoalBricked(r, variant, goal);
-        if (state.met) successes++;
+        if (state.met) {
+          successes++;
+          leafMetCount++;
+        }
         success += p * Number(state.met);
         progress += (p * state.hits) / state.need;
         loseCondition += p * Number(lost);
@@ -622,11 +819,15 @@ export function actionOdds(
         unwanted += p * state.unwanted;
         count++;
       }
+      const passFrac = leafMetCount / variants.length;
+      successLo += (leaf.pLo ?? leaf.p) * passFrac;
+      successHi += (leaf.pHi ?? leaf.p) * passFrac;
       continue;
     }
 
     const k = sensitive && plain.open && exact ? valueSamples : 1;
     if (sensitive && plain.open) exact = false;
+    let leafHits = 0;
     for (let j = 0; j < k; j++) {
       const filled = sensitive && plain.open ? fillRolls(r, leaf.item, rng) : plain;
       const state = goalProgress(r, filled.item, goal);
@@ -637,7 +838,10 @@ export function actionOdds(
         (was, g) => was && !state.metGroups[g],
       );
       const br = !state.met && isGoalBricked(r, filled.item, goal);
-      if (state.met) successes++;
+      if (state.met) {
+        successes++;
+        leafHits++;
+      }
       success += p * Number(state.met);
       progress += (p * state.hits) / state.need;
       loseCondition += p * Number(lost);
@@ -648,23 +852,67 @@ export function actionOdds(
       unwanted += p * state.unwanted;
       count++;
     }
+    const qHat = leafHits / k;
+    successLo += (leaf.pLo ?? leaf.p) * qHat;
+    successHi += (leaf.pHi ?? leaf.p) * qHat;
+    if (!monteCarloLeaves && k > 1) {
+      stratifiedVar += (leaf.p * leaf.p * qHat * (1 - qHat)) / k;
+      stratifiedWeightSq += (leaf.p * leaf.p) / k;
+    }
+  }
+
+  // Renormalize accumulated probability mass when aborted partway through leaves.
+  if (aborted && processedWeight > 0 && processedWeight < 1 - 1e-9) {
+    const inv = 1 / processedWeight;
+    success *= inv;
+    successLo *= inv;
+    successHi *= inv;
+    progress *= inv;
+    loseCondition *= inv;
+    loseProtected *= inv;
+    brick *= inv;
+    loss *= inv;
+    wanted *= inv;
+    unwanted *= inv;
   }
 
   const clamp = (x: number) => Math.min(1, Math.max(0, x));
   success = clamp(success);
   const completed = count;
   const unfinished = aborted ? Math.max(0, samples - completed) : 0;
-  const ci: ConfidenceInterval = exact
-    ? { low: success, high: success, center: success }
-    : wilsonInterval(Math.round(success * completed), completed);
-  const source: OddsSource = !exact
-    ? "simulation"
-    : leaves.length === 1 && !valueSensitive(goal)
-      ? "guaranteed"
-      : "community_weights";
+
+  let ci: ConfidenceInterval;
+  if (exact && !usedIntervalWeights) {
+    ci = { low: success, high: success, center: success };
+  } else if (usedIntervalWeights && exact) {
+    ci = {
+      low: clamp(Math.min(success, successLo)),
+      high: clamp(Math.max(success, successHi)),
+      center: success,
+    };
+  } else if (!monteCarloLeaves && stratifiedWeightSq > 0) {
+    // Stratified effective sample size (prevents false precision from leaves.length * valueSamples).
+    const nEff = Math.max(1, Math.round(1 / stratifiedWeightSq));
+    const se = Math.sqrt(stratifiedVar);
+    const wCi = wilsonInterval(Math.round(success * nEff), nEff);
+    ci = {
+      low: clamp(Math.min(wCi.low, success - Z95 * se)),
+      high: clamp(Math.max(wCi.high, success + Z95 * se)),
+      center: success,
+    };
+  } else {
+    ci = wilsonInterval(Math.round(success * completed), completed);
+  }
+  const source: OddsSource = usedIntervalWeights
+    ? "interval_weights"
+    : !exact
+      ? "simulation"
+      : leaves.length === 1 && !valueSensitive(goal)
+        ? "guaranteed"
+        : "community_weights";
 
   return {
-    status: exact ? "exact" : "estimate",
+    status: exact && !usedIntervalWeights ? "exact" : "estimate",
     source,
     event,
     success,
@@ -682,7 +930,7 @@ export function actionOdds(
     successes: exact ? Math.round(success * count) : successes,
     completed,
     unfinished,
-    error: exact ? 0 : Math.max(ci.high - success, success - ci.low),
+    error: exact && !usedIntervalWeights ? 0 : Math.max(ci.high - success, success - ci.low),
     ci,
     unfinishedBounds: unfinishedBounds(
       Math.round(success * completed),
@@ -693,6 +941,15 @@ export function actionOdds(
     engineVersion: ODDS_ENGINE_VERSION,
     catalogPatch: r.c.data.manifest.patch,
     ...(aborted ? { aborted: true } : {}),
+    ...(usedIntervalWeights
+      ? {
+          missingWeightMods: [...missingWeightMods],
+          weightBounds: {
+            low: clamp(Math.min(success, successLo)),
+            high: clamp(Math.max(success, successHi)),
+          },
+        }
+      : {}),
   };
 }
 

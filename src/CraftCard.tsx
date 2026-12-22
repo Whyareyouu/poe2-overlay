@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Check,
   ChevronDown,
@@ -6,26 +6,47 @@ import {
   ExternalLink,
   GripVertical,
   PinOff,
+  Plus,
   RotateCcw,
   ShieldAlert,
   X,
 } from "lucide-react";
 import type { CraftSessionSnapshot, Panel } from "./model";
-import { formatExalted } from "./craft/pricing.mts";
-import { strategyMeta } from "./craft/strategies.mts";
+import { formatExalted, lookupPrice } from "./craft/pricing.mts";
+import { strategyMeta, type StrategyId } from "./craft/strategies.mts";
 import type { ExpenseLine } from "./craft/session.mts";
+import { CurrencyIcon } from "./Currency";
 import s from "./craftCard.module.css";
 
 function pct(v: number) {
+  if (v > 0 && v < 0.001) return (v * 100).toFixed(3) + "%";
   return (v * 100).toFixed(v < 0.1 && v > 0 ? 1 : 0) + "%";
 }
+
+const QUICK_CURRENCIES = [
+  ["Metadata/Items/Currency/CurrencyAddModToRare", "Exalted Orb"],
+  ["Metadata/Items/Currency/CurrencyAddModToRare2", "Greater Exalted Orb"],
+  ["Metadata/Items/Currency/CurrencyAddModToRare3", "Perfect Exalted Orb"],
+  ["Metadata/Items/Currency/CurrencyRerollRare", "Chaos Orb"],
+  ["Metadata/Items/Currency/CurrencyRemoveMod", "Orb of Annulment"],
+  ["Metadata/Items/Currency/CurrencyUpgradeMagicToRare", "Regal Orb"],
+  ["Metadata/Items/Currency/CurrencyUpgradeToRare", "Orb of Alchemy"],
+  ["Metadata/Items/Currency/CurrencyModValues", "Divine Orb"],
+  ["Metadata/Items/Currency/CurrencyFractureRare", "Fracturing Orb"],
+  ["Metadata/Items/Currency/OmenOnChaosLowestLevelMod", "Omen of Whittling"],
+  ["Metadata/Items/Currency/OmenOnExaltAddPrefixes", "Omen of Sinistral Exaltation"],
+  ["Metadata/Items/Currency/OmenOnExaltAddSuffixes", "Omen of Dextral Exaltation"],
+  ["Metadata/Items/Currency/OmenOnAnnulRemoveAbyssMod", "Omen of Light"],
+] as const;
 
 export function CraftCard({ p }: { p: Panel }) {
   const [snap, setSnap] = useState<CraftSessionSnapshot>();
   const [draftExpenses, setDraftExpenses] = useState<ExpenseLine[]>([]);
+  const [addCur, setAddCur] = useState("");
   const [acceptBase, setAcceptBase] = useState(false);
   const [busyConfirm, setBusyConfirm] = useState(false);
   const [localError, setLocalError] = useState("");
+  const cardRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     let active = true;
@@ -47,8 +68,42 @@ export function CraftCard({ p }: { p: Panel }) {
       setDraftExpenses(proposal.proposed.map((e) => ({ ...e })));
       setAcceptBase(false);
       setLocalError("");
+      setAddCur("");
     }
   }, [proposal?.operationId]);
+
+  // Auto-size pinned overlay window height to fit card content cleanly.
+  useEffect(() => {
+    const el = cardRef.current;
+    if (!el || !window.lens.resizeCraftOverlay) return;
+    const ro = new ResizeObserver(() => {
+      const h = el.scrollHeight + 16;
+      if (h > 40) window.lens.resizeCraftOverlay(h);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [snap?.session.collapsed, !!proposal, snap?.plan?.status]);
+
+  // Keyboard shortcuts when a proposal is visible (Enter to confirm, Escape to discard).
+  useEffect(() => {
+    if (!proposal) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        void window.lens.craftSession({ kind: "discard-proposal" });
+      } else if (
+        e.key === "Enter" &&
+        !busyConfirm &&
+        (!proposal.baseMismatch || acceptBase) &&
+        (e.target as HTMLElement)?.tagName !== "SELECT"
+      ) {
+        e.preventDefault();
+        void confirmProposal();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [proposal, busyConfirm, acceptBase, draftExpenses]);
 
   if (!snap) return null;
 
@@ -58,6 +113,7 @@ export function CraftCard({ p }: { p: Panel }) {
     comparison?.recommended[0];
   const step = activePlan?.nextStep;
   const collapsed = session.collapsed && !proposal;
+  const requiredGroups = session.goal.filter((g) => g.priority === "required");
 
   async function confirmProposal() {
     if (!proposal) return;
@@ -86,8 +142,44 @@ export function CraftCard({ p }: { p: Panel }) {
     );
   }
 
+  function addQuickCurrency(raw: string) {
+    const clean = raw.trim();
+    if (!clean) return;
+    const found = QUICK_CURRENCIES.find(
+      ([id, name]) => id === clean || name.toLowerCase() === clean.toLowerCase(),
+    );
+    const itemId = found ? found[0] : clean;
+    const name = found ? found[1] : clean;
+    const quote = lookupPrice(priceSheet, itemId, name);
+    setDraftExpenses((prev) => {
+      const idx = prev.findIndex((x) => x.itemId === itemId);
+      if (idx >= 0) {
+        return prev.map((x, i) =>
+          i === idx ? { ...x, quantity: x.quantity + 1 } : x,
+        );
+      }
+      return [
+        ...prev,
+        {
+          itemId,
+          name,
+          quantity: 1,
+          unitPrice: quote.price,
+          priceKnown: quote.price !== null,
+        },
+      ];
+    });
+    setAddCur("");
+  }
+
+  const riskyVictims =
+    step?.victims?.filter((v) =>
+      ["brick", "lose_protected", "lose_condition"].includes(v.verdict),
+    ) ?? [];
+
   return (
     <section
+      ref={cardRef}
       className={s.card}
       style={{ ["--scale" as string]: p.settings.scale }}
       aria-label="Закреплённая карточка крафта"
@@ -95,7 +187,8 @@ export function CraftCard({ p }: { p: Panel }) {
       <header className={s.head}>
         <GripVertical size={14} className={s.grip} />
         <span className={s.title}>
-          Item Craft Helper · {strategyMeta[session.selectedStrategy].short}
+          Craft · {strategyMeta[session.selectedStrategy].short}
+          {session.title ? ` · ${session.title}` : ""}
         </span>
         <button
           title="Открыть полный план"
@@ -139,6 +232,49 @@ export function CraftCard({ p }: { p: Panel }) {
         </div>
       ) : (
         <div className={s.body}>
+          {/* Quick strategy switcher pills inside overlay */}
+          {comparison && comparison.recommended.length > 0 && !proposal && (
+            <div className={s.stratBar} role="tablist" aria-label="Стратегия">
+              {(["balanced", "economical", "max_chance", "safe"] as StrategyId[]).map(
+                (id) => {
+                  const avail = !!comparison.byStrategy[id];
+                  const active = session.selectedStrategy === id;
+                  return (
+                    <button
+                      key={id}
+                      role="tab"
+                      aria-selected={active}
+                      disabled={!avail}
+                      className={s.stratPill + (active ? " " + s.stratOn : "")}
+                      onClick={() =>
+                        void window.lens.craftSession({
+                          kind: "update",
+                          patch: { selectedStrategy: id },
+                        })
+                      }
+                    >
+                      {strategyMeta[id].short}
+                    </button>
+                  );
+                },
+              )}
+            </div>
+          )}
+
+          {/* Compact goal progress tracker */}
+          {requiredGroups.length > 0 && !proposal && (
+            <div className={s.goalStrip}>
+              <span>
+                Цель: {requiredGroups.length}{" "}
+                {requiredGroups.length === 1 ? "группа" : "групп"} ·{" "}
+                {session.item.rarity} ({session.item.affixes.length} афф.)
+              </span>
+              {plan?.status === "met" && (
+                <span className={s.goalMet}>✓ Готово</span>
+              )}
+            </div>
+          )}
+
           {snap.checking && (
             <div className={s.notice}>Читаю описание предмета…</div>
           )}
@@ -177,7 +313,9 @@ export function CraftCard({ p }: { p: Panel }) {
                 <div className={s.expList}>
                   {draftExpenses.map((line, idx) => (
                     <label key={line.itemId + idx} className={s.expRow}>
-                      <span>{line.name}</span>
+                      <span className={s.expName}>
+                        <CurrencyIcon name={line.name} /> {line.name}
+                      </span>
                       <input
                         type="number"
                         min={0}
@@ -193,9 +331,31 @@ export function CraftCard({ p }: { p: Panel }) {
                 </div>
               ) : (
                 <small className={s.muted}>
-                  Новых расходов не предложено. Подтвердите обновление состояния.
+                  Новых расходов не предложено. Можно добавить потраченную валюту:
                 </small>
               )}
+              <div className={s.addCurRow}>
+                <select
+                  aria-label="Добавить потраченный расходник"
+                  value={addCur}
+                  onChange={(e) => setAddCur(e.target.value)}
+                >
+                  <option value="">+ Добавить валюту / омен…</option>
+                  {QUICK_CURRENCIES.map(([id, name]) => (
+                    <option key={id} value={id}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className={s.miniBtn}
+                  disabled={!addCur}
+                  onClick={() => addQuickCurrency(addCur)}
+                >
+                  <Plus size={12} />
+                </button>
+              </div>
               {localError && (
                 <p className={s.warn} role="alert">
                   {localError}
@@ -209,7 +369,7 @@ export function CraftCard({ p }: { p: Panel }) {
                   }
                   onClick={() => void confirmProposal()}
                 >
-                  <Check size={14} /> Подтвердить
+                  <Check size={14} /> Подтвердить (Enter)
                 </button>
                 <button
                   className={s.secondary}
@@ -257,8 +417,19 @@ export function CraftCard({ p }: { p: Panel }) {
               </div>
             ) : activePlan && step ? (
               <>
-                <div className={s.stepName}>{step.name}</div>
+                <div className={s.stepName}>
+                  <CurrencyIcon name={step.name} /> {step.name}
+                </div>
                 <p className={s.effect}>{step.expectedEffect}</p>
+                {riskyVictims.length > 0 && (
+                  <div className={s.victimWarn}>
+                    <ShieldAlert size={13} /> Под риском:{" "}
+                    {riskyVictims
+                      .slice(0, 3)
+                      .map((v) => `${v.label} (${pct(v.chance)})`)
+                      .join(", ")}
+                  </div>
+                )}
                 <div className={s.metrics}>
                   <div>
                     <small>Шанс попытки</small>
@@ -271,17 +442,28 @@ export function CraftCard({ p }: { p: Panel }) {
                     </strong>
                   </div>
                   <div>
-                    <small>Шаг / попытка</small>
+                    <small>Шаг / до цели</small>
                     <strong>
                       {formatExalted(activePlan.cost.stepCost, priceSheet)} /{" "}
-                      {formatExalted(activePlan.cost.attemptCost, priceSheet)}
+                      {activePlan.cost.expectedTotalCost !== null
+                        ? formatExalted(
+                            activePlan.cost.expectedTotalCost,
+                            priceSheet,
+                          )
+                        : formatExalted(activePlan.cost.attemptCost, priceSheet)}
                     </strong>
                   </div>
                 </div>
                 {activePlan.cost.budget && (
                   <small className={s.muted}>
-                    В бюджете ({formatExalted(activePlan.cost.budget.budget, priceSheet)}
-                    ): {pct(activePlan.cost.budget.budgetSuccess)}
+                    В бюджете (
+                    {formatExalted(activePlan.cost.budget.budget, priceSheet)}):{" "}
+                    {pct(activePlan.cost.budget.budgetSuccess)}
+                  </small>
+                )}
+                {activePlan.source === "interval_weights" && (
+                  <small className={s.muted}>
+                    Интервальная оценка (неполные веса PoE2DB)
                   </small>
                 )}
                 {!activePlan.cost.complete && (
@@ -300,7 +482,9 @@ export function CraftCard({ p }: { p: Panel }) {
           <footer className={s.foot}>
             <span>
               Шагов: {expenses.stepsCount} · Потрачено:{" "}
-              <strong>{formatExalted(expenses.historicalKnown, priceSheet)}</strong>
+              <strong>
+                {formatExalted(expenses.historicalKnown, priceSheet)}
+              </strong>
             </span>
             <span className={s.hotkey}>
               Обновить: {p.settings.craft.replaceAll("+", " + ")}

@@ -392,3 +392,53 @@ test("simultaneous Crafted and Fractured flags are preserved on import", () => {
     },
   });
 });
+
+test("catalysed rings unscale displayed rolls and Twice Corrupted is parsed on import", () => {
+  const catRing = [
+    "Item Class: Rings",
+    "Rarity: Rare",
+    "Solar Band",
+    "Gold Ring",
+    "--------",
+    "Quality (Fire Modifiers): +20% (augmented)",
+    "--------",
+    "Item Level: 82",
+    "--------",
+    "{ Implicit Modifier — Rarity }",
+    "10(6-15)% increased Rarity of Items found (implicit)",
+    "--------",
+    '{ Suffix Modifier "of Magma" (Tier: 2) — Elemental, Fire, Resistance }',
+    "+45(36-40)% to Fire Resistance",
+  ].join("\n");
+  const res = importItem(c, catRing);
+  expect(res).toMatchObject({
+    status: "calculated",
+    item: {
+      catalyst: currency("CurrencyJewelleryQualityFire"),
+      quality: 20,
+      affixes: [{ modId: "FireResist7", values: [38] }],
+    },
+  });
+
+  const twiceCorrupt = [
+    "Item Class: Boots",
+    "Rarity: Rare",
+    "Viper Greaves",
+    "Rawhide Boots",
+    "--------",
+    "Item Level: 82",
+    "--------",
+    '{ Suffix Modifier "of Magma" (Tier: 2) — Elemental, Fire, Resistance }',
+    "+38(36-40)% to Fire Resistance",
+    "--------",
+    "Twice Corrupted",
+  ].join("\n");
+  const res2 = importItem(c, twiceCorrupt);
+  expect(res2).toMatchObject({
+    status: "calculated",
+    item: {
+      corrupted: true,
+      doubleCorrupted: true,
+    },
+  });
+});

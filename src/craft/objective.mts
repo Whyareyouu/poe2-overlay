@@ -14,9 +14,11 @@ import {
   influenceTagForMod,
   blocked,
   unknown,
+  effectiveNormalIds,
   type Rules,
   type ItemState,
   type Problem,
+  type Side,
 } from "./rules.mts";
 
 const condition = z.discriminatedUnion("kind", [
@@ -412,6 +414,230 @@ export function goalProgress(
   };
 }
 
+// Stat IDs that contribute positively to each measured `total` field.
+const TOTAL_STAT_PATTERNS: Record<string, (statId: string) => boolean> = {
+  dps: (s) =>
+    /local_.*damage|local_attack_speed|attacks_per_second/i.test(s),
+  pdps: (s) =>
+    /local_.*physical_damage|local_attack_speed|attacks_per_second/i.test(s),
+  edps: (s) =>
+    /local_.*(?:fire|cold|lightning)_damage|local_attack_speed|attacks_per_second/i.test(
+      s,
+    ),
+  attacksPerSecond: (s) => /local_attack_speed|attacks_per_second/i.test(s),
+  critChance: (s) => /local_critical_strike_chance/i.test(s),
+  armour: (s) => /local_.*physical_damage_reduction_rating|local_.*armour/i.test(s),
+  evasion: (s) => /local_.*evasion_rating/i.test(s),
+  energyShield: (s) => /local_.*energy_shield/i.test(s),
+  block: (s) => /local_.*block/i.test(s),
+  ward: (s) => /local_.*ward/i.test(s),
+  spirit: (s) => /spirit/i.test(s),
+  life: (s) => /maximum_life/i.test(s),
+  mana: (s) => /maximum_mana/i.test(s),
+  movement: (s) => /movement_velocity/i.test(s),
+  fire: (s) => /fire_damage_resistance|resist_all_elements|fire_and_/i.test(s),
+  cold: (s) => /cold_damage_resistance|resist_all_elements|_and_cold|cold_and_/i.test(s),
+  lightning: (s) =>
+    /lightning_damage_resistance|resist_all_elements|_and_lightning|lightning_and_/i.test(
+      s,
+    ),
+  chaos: (s) => /chaos_damage_resistance|_and_chaos|chaos_and_/i.test(s),
+  elementalResistance: (s) =>
+    /(?:fire|cold|lightning)_damage_resistance|resist_all_elements|(?:fire|cold|lightning)_and_/i.test(
+      s,
+    ),
+  resistance: (s) => /resistance|resist_all_elements/i.test(s),
+  strength: (s) => /additional_strength|strength_and_|_and_strength|all_attributes/i.test(s),
+  dexterity: (s) => /additional_dexterity|dexterity_and_|_and_dexterity|all_attributes/i.test(s),
+  intelligence: (s) =>
+    /additional_intelligence|intelligence_and_|_and_intelligence|all_attributes/i.test(
+      s,
+    ),
+  attributes: (s) =>
+    /additional_(?:strength|dexterity|intelligence|all_attributes)|(?:strength|dexterity|intelligence)_and_/i.test(
+      s,
+    ),
+  recovery: (s) => /flask_life_to_recover|flask_mana_to_recover|flask_recovery/i.test(s),
+  duration: (s) => /flask_duration/i.test(s),
+  chargesMax: (s) => /charges_max|extra_charges/i.test(s),
+  chargesUsed: (s) => /charges_used/i.test(s),
+};
+
+const totalContribCache = new WeakMap<
+  Rules,
+  Map<string, { modIds: Set<string>; sides: Set<Side>; minLevel: number }>
+>();
+
+export function contributingModsForTotal(
+  r: Rules,
+  field: string,
+  ilvl = 100,
+): { modIds: Set<string>; sides: Set<Side>; minLevel: number } {
+  const key = `${field}@${ilvl}`;
+  let byField = totalContribCache.get(r);
+  if (!byField) totalContribCache.set(r, (byField = new Map()));
+  const hit = byField.get(key);
+  if (hit) return hit;
+
+  const pred = TOTAL_STAT_PATTERNS[field];
+  const modIds = new Set<string>();
+  const sides = new Set<Side>();
+  let minLevel = Infinity;
+  if (pred) {
+    for (const t of goalSources(r)) {
+      const m = r.mods[t.modId];
+      if (!m) continue;
+      if (!t.via && m.required_level > ilvl) continue;
+      if (m.stats.some((s) => pred(s.id) && s.max > 0)) {
+        modIds.add(t.modId);
+        if (m.generation_type === "prefix" || m.generation_type === "suffix")
+          sides.add(m.generation_type);
+        if (!t.via && m.required_level < minLevel) minLevel = m.required_level;
+      }
+    }
+  }
+  const res = {
+    modIds,
+    sides,
+    minLevel: Number.isFinite(minLevel) ? minLevel : 0,
+  };
+  byField.set(key, res);
+  return res;
+}
+
+// Conservative upper bound on a `total` metric achievable on this base/ilvl
+// respecting fractured mods and slot limits. Never rejects an achievable goal.
+export function maxPossibleTotal(
+  r: Rules,
+  item: ItemState,
+  field: string,
+): number | undefined {
+  if (r.gem || item.ilvl === null) return undefined;
+  const pred = TOTAL_STAT_PATTERNS[field];
+  if (!pred) return undefined;
+  const maxRarity =
+    item.rarity !== "Rare" && rareIssue(r, item) ? "Magic" : "Rare";
+  const baseCap = limits(r, { ...item, rarity: maxRarity });
+  const pCap = baseCap.prefix;
+  const sCap = baseCap.suffix;
+  const locked = item.affixes.filter((a) => a.fractured);
+  const usedFamilies = new Set(
+    locked.flatMap((a) => r.mods[a.modId]?.groups ?? []),
+  );
+  const pLeft = Math.max(
+    0,
+    pCap -
+      locked.filter((a) => r.mods[a.modId]?.generation_type === "prefix")
+        .length,
+  );
+  const sLeft = Math.max(
+    0,
+    sCap -
+      locked.filter((a) => r.mods[a.modId]?.generation_type === "suffix")
+        .length,
+  );
+
+  // Gather the strongest legal normal (+ optional 1 desecrated) mod per group on each side.
+  const normalSet = effectiveNormalIds(r, item);
+  const allCandidates = new Set<string>([
+    ...normalSet,
+    ...(r.b.mechanisms?.desecrated ? r.desecrated : []),
+  ]);
+
+  type Scored = {
+    modId: string;
+    groups: string[];
+    score: number;
+    side: Side;
+    isDesecrated: boolean;
+  };
+  const bestByGroup = new Map<string, Scored>();
+  for (const id of allCandidates) {
+    const m = r.mods[id];
+    if (!m) continue;
+    if (m.generation_type !== "prefix" && m.generation_type !== "suffix")
+      continue;
+    if (m.required_level > item.ilvl) continue;
+    if (m.groups.some((g) => usedFamilies.has(g))) continue;
+    const score = m.stats.reduce(
+      (sum, s) => (pred(s.id) && s.max > 0 ? sum + s.max : sum),
+      0,
+    );
+    if (score <= 0) continue;
+    const isDes = !normalSet.has(id) && r.desecrated.has(id);
+    const gKey =
+      m.generation_type + ":" + (isDes ? "des:" : "") + [...m.groups].sort().join(",");
+    const prev = bestByGroup.get(gKey);
+    if (!prev || score > prev.score) {
+      bestByGroup.set(gKey, {
+        modId: id,
+        groups: m.groups,
+        score,
+        side: m.generation_type,
+        isDesecrated: isDes,
+      });
+    }
+  }
+
+  let desUsed = locked.some((a) => a.desecrated || r.desecrated.has(a.modId))
+    ? 1
+    : 0;
+  const pickBest = (side: Side, slots: number): Scored[] => {
+    const list = [...bestByGroup.values()]
+      .filter((x) => x.side === side)
+      .sort((a, b) => b.score - a.score);
+    const chosen: Scored[] = [];
+    const seen = new Set(usedFamilies);
+    for (const x of list) {
+      if (chosen.length >= slots) break;
+      if (x.isDesecrated && desUsed >= 1) continue;
+      if (x.groups.some((g) => seen.has(g))) continue;
+      chosen.push(x);
+      if (x.isDesecrated) desUsed++;
+      x.groups.forEach((g) => seen.add(g));
+    }
+    return chosen;
+  };
+
+  const chosenMods = [...pickBest("prefix", pLeft), ...pickBest("suffix", sLeft)];
+  const maxImplicits: Record<string, number[]> = { ...item.implicitValues };
+  for (const id of r.b.base.implicits) {
+    const m = r.mods[id];
+    if (m) maxImplicits[id] = m.stats.map((s) => s.max);
+  }
+  const bestQual =
+    r.jewellery || r.jewel
+      ? item.quality
+      : Math.max(item.quality, baseCap.absoluteQuality);
+  const testItem: ItemState = {
+    ...item,
+    rarity: maxRarity,
+    hidden: undefined,
+    forgemarks: undefined,
+    quality: bestQual,
+    implicitValues: maxImplicits,
+    affixes: [
+      ...locked.map((a) => ({
+        ...a,
+        values: a.values ?? r.mods[a.modId].stats.map((s) => s.max),
+      })),
+      ...chosenMods.map((c) => ({
+        modId: c.modId,
+        ...(c.isDesecrated ? { desecrated: true } : {}),
+        values: r.mods[c.modId].stats.map((s) => s.max),
+      })),
+    ],
+  };
+  const calc = calculateItem(r, testItem);
+  if (calc.status !== "calculated") return undefined;
+  const val = measurements(r, calc)[field];
+  if (val === undefined) return undefined;
+  // Conservative headroom for runes, extra suffix (Serle), catalysts, essences, sanctification.
+  const headroom =
+    1.3 * (baseCap.sockets > 0 ? 1.25 : 1) * (r.canCatalyst ? 1.25 : 1);
+  return Math.ceil(val * headroom + 25);
+}
+
 export function evaluateGoal(
   r: Rules,
   item: ItemState,
@@ -462,6 +688,33 @@ export function evaluateGoal(
       ...progress,
       ...blocked("Предмет больше нельзя изменять. Выберите другую вещь."),
     };
+  // Static reachability check for required `total` conditions (fast rejection of impossible goals).
+  for (let gi = 0; gi < goal.length; gi++) {
+    const rawG = goal[gi];
+    const g = groups[gi];
+    if (rawG.priority !== "required" || g.met) continue;
+    let reachableKeys = new Set<string>();
+    let impossibleMsg: string | undefined;
+    for (let ci = 0; ci < rawG.choices.length; ci++) {
+      const cond = rawG.choices[ci];
+      const cand = g.choices[ci];
+      if (cand.hit) {
+        reachableKeys.add(cand.key);
+        continue;
+      }
+      if (cond.kind === "total") {
+        const ub = maxPossibleTotal(r, item, cond.field);
+        if (ub !== undefined && cond.min > ub) {
+          impossibleMsg ??= `Итоговый показатель ${cond.field} ≥ ${cond.min} недостижим на этой базе с текущим iLvl и закреплениями (верхняя оценка ~${ub}).`;
+          continue;
+        }
+      }
+      reachableKeys.add(cand.key);
+    }
+    if (impossibleMsg && reachableKeys.size < rawG.count) {
+      return { ...progress, ...blocked(impossibleMsg) };
+    }
+  }
   const plan = compatible(r, item, required);
   if (plan.status === "blocked" || plan.status === "unknown")
     return { ...progress, ...plan };

@@ -160,6 +160,20 @@ func main() {
 				}
 				err := store.ResetCraftSession(c.SessionID)
 				emit("response", c.ID, nil, err)
+			case "craft_list":
+				if dbErr != nil {
+					emit("response", c.ID, nil, dbErr)
+					continue
+				}
+				list, err := store.ListCraftSessions()
+				emit("response", c.ID, list, err)
+			case "craft_undo_step":
+				if dbErr != nil {
+					emit("response", c.ID, nil, dbErr)
+					continue
+				}
+				res, err := store.UndoLastCraftStep(c.SessionID)
+				emit("response", c.ID, res, err)
 			default:
 				emit("response", c.ID, nil, fmt.Errorf("неизвестный запрос"))
 			}

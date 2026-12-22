@@ -120,6 +120,7 @@ let craftPinned = false;
 let craftCollapsed = false;
 let craftDragging = false;
 let craftPosition: Electron.Rectangle | undefined;
+let craftDesiredHeight = 540;
 let craftHiddenForScan = false;
 let craftHiddenForFocus = false;
 let gameFocused = false;
@@ -154,7 +155,10 @@ function layoutCraftOverlay() {
   );
   const height = Math.min(
     area.height,
-    Math.round((craftCollapsed ? 58 : 540) * settings.scale),
+    Math.round(
+      (craftCollapsed ? 58 : Math.max(220, Math.min(620, craftDesiredHeight))) *
+        settings.scale,
+    ),
   );
   let x = area.x + area.width - width - 16;
   let y = area.y + 48;
@@ -479,7 +483,9 @@ function launch() {
   });
   ipcMain.on("trade", (event, url: string) => {
     if (
-      event.sender !== overlay.webContents ||
+      (event.sender !== overlay.webContents &&
+        event.sender !== preferences.webContents &&
+        event.sender !== craftOverlay.webContents) ||
       typeof url !== "string" ||
       !url.startsWith("https://www.pathofexile.com/trade2/search/poe2/")
     )
@@ -503,9 +509,35 @@ function launch() {
     } else hide();
   });
   ipcMain.on("open-craft-dashboard", (e) => {
-    if (e.sender !== craftOverlay.webContents && e.sender !== preferences.webContents)
+    if (
+      e.sender !== craftOverlay.webContents &&
+      e.sender !== preferences.webContents &&
+      e.sender !== overlay.webContents
+    )
       return;
     showDashboard(false, true);
+  });
+  ipcMain.on("send-to-craft", (e, text: string) => {
+    if (
+      e.sender !== overlay.webContents &&
+      e.sender !== preferences.webContents
+    )
+      return;
+    if (typeof text !== "string" || !text.trim()) return;
+    hide();
+    showDashboard(false, true);
+    void craftController?.handleCraftHotkey(text);
+  });
+  ipcMain.on("craft-resize", (e, height: number) => {
+    if (e.sender !== craftOverlay.webContents) return;
+    if (typeof height !== "number" || !Number.isFinite(height)) return;
+    const clamped = Math.max(200, Math.min(620, Math.ceil(height)));
+    if (Math.abs(clamped - craftDesiredHeight) >= 12) {
+      craftDesiredHeight = clamped;
+      if (craftPinned && !craftCollapsed && craftOverlay.isVisible()) {
+        layoutCraftOverlay();
+      }
+    }
   });
   const account = new PoeAccount();
   ipcMain.handle("account", (e, action, name) => {
@@ -624,10 +656,17 @@ function launch() {
           data ? data.text : undefined,
           error,
         );
-        if (craftPinned && craftCollapsed) {
-          // Expand pinned card so user immediately sees diff & expense confirmation!
-          craftCollapsed = false;
+        if (craftPinned) {
+          if (craftCollapsed) craftCollapsed = false;
+          craftHiddenForFocus = false;
           showCraftOverlay();
+        } else {
+          // Give immediate visual feedback in-game even when the craft card wasn't pinned yet!
+          message(
+            error ||
+              "Предмет передан в Item Craft Helper. Закрепите карточку крафта или откройте дашборд для подтверждения шага.",
+            data ? data.bounds : lastGameBounds,
+          );
         }
         return;
       }

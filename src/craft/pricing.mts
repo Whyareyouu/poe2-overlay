@@ -78,6 +78,33 @@ export function priceSheetFromBook(
   };
 }
 
+const normalizedTableCache = new WeakMap<
+  Record<string, number>,
+  Map<string, number>
+>();
+
+export function normalizePriceKey(s: string): string {
+  return s
+    .trim()
+    .toLowerCase()
+    .replace(/[\u2018\u2019`´]/g, "'")
+    .replace(/\s+/g, " ");
+}
+
+function normalizedTable(table: Record<string, number>) {
+  let map = normalizedTableCache.get(table);
+  if (!map) {
+    map = new Map();
+    for (const [k, v] of Object.entries(table)) {
+      if (typeof v === "number" && Number.isFinite(v)) {
+        map.set(normalizePriceKey(k), v);
+      }
+    }
+    normalizedTableCache.set(table, map);
+  }
+  return map;
+}
+
 export function lookupPrice(
   sheet: PriceSheet,
   id: string,
@@ -88,8 +115,20 @@ export function lookupPrice(
     if (typeof manual === "number" && Number.isFinite(manual) && manual >= 0)
       return { price: manual, source: "manual" };
   }
+  const manualNorm = normalizedTable(sheet.manual);
+  for (const key of [id, name]) {
+    const manual = manualNorm.get(normalizePriceKey(key));
+    if (typeof manual === "number" && Number.isFinite(manual) && manual >= 0)
+      return { price: manual, source: "manual" };
+  }
   for (const key of [id, name]) {
     const market = sheet.market[key];
+    if (typeof market === "number" && Number.isFinite(market) && market > 0)
+      return { price: market, source: "market" };
+  }
+  const marketNorm = normalizedTable(sheet.market);
+  for (const key of [id, name]) {
+    const market = marketNorm.get(normalizePriceKey(key));
     if (typeof market === "number" && Number.isFinite(market) && market > 0)
       return { price: market, source: "market" };
   }
@@ -142,7 +181,11 @@ export function baseReplacementCost(
     return { knownCost: sheet.basePrice, complete: true, missingItems: [] };
   }
   const baseName = r.b.base.name;
-  const manual = sheet.manual[r.b.id] ?? sheet.manual[baseName];
+  const manualNorm = normalizedTable(sheet.manual);
+  const manual =
+    sheet.manual[r.b.id] ??
+    sheet.manual[baseName] ??
+    manualNorm.get(normalizePriceKey(baseName));
   if (typeof manual === "number" && Number.isFinite(manual) && manual >= 0) {
     return { knownCost: manual, complete: true, missingItems: [] };
   }

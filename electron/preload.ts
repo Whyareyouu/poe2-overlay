@@ -18,6 +18,12 @@ const api: Bridge = {
   openCraftDashboard: () => {
     ipcRenderer.send("open-craft-dashboard");
   },
+  sendToCraft: (text: string) => {
+    ipcRenderer.send("send-to-craft", text);
+  },
+  resizeCraftOverlay: (height: number) => {
+    ipcRenderer.send("craft-resize", height);
+  },
   listen(fn) {
     ipcRenderer.on("overlay-click", (_, x: number, y: number) => {
       const inside = Array.from(document.querySelectorAll("#root > *")).some(

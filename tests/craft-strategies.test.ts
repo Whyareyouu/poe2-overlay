@@ -6,14 +6,18 @@ import { planCraft, type CraftPlan } from "../src/craft/planner.mts";
 import { compareStrategies } from "../src/craft/strategies.mts";
 import {
   actionCost,
+  lookupPrice,
   priceSheetFromBook,
   type PriceSheet,
 } from "../src/craft/pricing.mts";
 import {
   applyCommitStep,
   applyEditStep,
+  applyUndoLastStep,
   createProposal,
   defaultSession,
+  diffItems,
+  inferActualConsumables,
   summarizeExpenses,
 } from "../src/craft/session.mts";
 
@@ -365,4 +369,31 @@ test("confirmed expense accounting: 3 orbs confirmed instead of 1, idempotent re
   });
   const compared = compareStrategies(planned.plans);
   expect(compared.recommended.length).toBeGreaterThan(0);
+
+  // Normalized lookup handles smart apostrophes and case differences.
+  const normSheet = priceSheetFromBook(undefined, {
+    manual: { "Artificer\u2019s Orb": 2.5 },
+  });
+  expect(lookupPrice(normSheet, "id", "Artificer's Orb").price).toBe(2.5);
+
+  // Smart expense inference detects Chaos Orb when user replaced an affix despite planning Exalt.
+  const afterChaos: ItemState = itemState.parse({
+    baseId: bootsId,
+    ilvl: 82,
+    rarity: "Rare",
+    affixes: [{ modId: "ColdResist6", values: [33] }],
+  });
+  const d = diffItems(r, before, afterChaos);
+  const inferred = inferActualConsumables(r, before, afterChaos, d, [
+    currency("CurrencyAddModToRare"),
+  ]);
+  expect(inferred).toEqual([currency("CurrencyRerollRare")]);
+
+  // Undo last step restores item to `before` and empties steps.
+  const undone = applyUndoLastStep(edited.session);
+  expect(undone.ok).toBe(true);
+  if (undone.ok) {
+    expect(undone.session.steps).toHaveLength(0);
+    expect(undone.session.item).toEqual(before);
+  }
 });

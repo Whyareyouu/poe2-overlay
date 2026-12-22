@@ -5,12 +5,14 @@ import type { CraftRequest, CraftResponse } from "../src/craft/builder.mts";
 import {
   applyCommitStep,
   applyEditStep,
+  applyUndoLastStep,
   defaultSession,
   summarizeExpenses,
   type CraftSessionState,
+  type CraftSessionSummary,
   type CraftStepRecord,
-  type ExpenseLine,
 } from "../src/craft/session.mts";
+import { ODDS_ENGINE_VERSION } from "../src/craft/odds.mts";
 import { priceSheetFromBook } from "../src/craft/pricing.mts";
 import type { PlanResult } from "../src/craft/planner.mts";
 import type { StrategyComparison } from "../src/craft/strategies.mts";
@@ -53,6 +55,7 @@ export function registerCraft(
     "1.0.0.5.3",
     "",
   );
+  let sessions: CraftSessionSummary[] = [];
   let loadedFromDb = false;
   let plan: PlanResult | undefined;
   let comparison: StrategyComparison | undefined;
@@ -81,8 +84,21 @@ export function registerCraft(
 
   function makeSnapshot(): CraftSessionSnapshot {
     const priceSheet = currentPriceSheet();
+    const list: CraftSessionSummary[] = sessions.length
+      ? sessions
+      : [
+          {
+            id: session.id,
+            title: session.title || "Активный проект",
+            league: priceSheet.league || session.league,
+            baseId: session.item.baseId,
+            stepsCount: session.steps.length,
+            updatedAt: Math.floor(Date.now() / 1000),
+          },
+        ];
     return {
       session,
+      sessions: list,
       plan,
       comparison,
       expenses: summarizeExpenses(session.steps, priceSheet),
@@ -93,6 +109,28 @@ export function registerCraft(
       importError,
       checking,
     };
+  }
+
+  async function refreshSessionList() {
+    if (!options.goCall) {
+      sessions = [
+        {
+          id: session.id,
+          title: session.title || "Активный проект",
+          league: currentPriceSheet().league || session.league,
+          baseId: session.item.baseId,
+          stepsCount: session.steps.length,
+          updatedAt: Math.floor(Date.now() / 1000),
+        },
+      ];
+      return;
+    }
+    try {
+      const list = await options.goCall<CraftSessionSummary[]>("craft_list");
+      if (Array.isArray(list)) sessions = list;
+    } catch {
+      // Ignore list failure; current session remains usable.
+    }
   }
 
   function broadcast() {
@@ -157,9 +195,7 @@ export function registerCraft(
     worker?.postMessage({ cancel: jobId });
   }
 
-  async function ensureLoaded() {
-    if (loadedFromDb) return;
-    loadedFromDb = true;
+  async function loadSessionById(sessionId: string) {
     if (!options.goCall) return;
     try {
       const saved = await options.goCall<{
@@ -169,12 +205,12 @@ export function registerCraft(
         catalogPatch: string;
         state: Partial<CraftSessionState>;
         steps: CraftStepRecord[];
-      } | null>("craft_load", { sessionId: "active" });
+      } | null>("craft_load", { sessionId });
       if (saved && saved.state && saved.state.item) {
         session = {
-          ...session,
+          ...defaultSession(saved.state.item.baseId, saved.catalogPatch || "1.0.0.5.3", saved.league ?? ""),
           ...saved.state,
-          id: saved.id || "active",
+          id: saved.id || sessionId,
           version: saved.version || 1,
           league: saved.league ?? session.league,
           catalogPatch: saved.catalogPatch || session.catalogPatch,
@@ -185,6 +221,13 @@ export function registerCraft(
     } catch {
       // Ignore SQLite read issues; in-memory session stays operational.
     }
+    await refreshSessionList();
+  }
+
+  async function ensureLoaded() {
+    if (loadedFromDb) return;
+    loadedFromDb = true;
+    await loadSessionById("active");
   }
 
   function persistSession() {
@@ -200,6 +243,7 @@ export function registerCraft(
           state: stateBody,
         },
       })
+      .then(() => refreshSessionList())
       .catch(console.error);
   }
 
@@ -424,7 +468,7 @@ export function registerCraft(
           confirmed: act.confirmed,
           league: sheet.league,
           rates: sheet.rates,
-          calcVersion: "1.0",
+          calcVersion: ODDS_ENGINE_VERSION,
           forecast: prop.forecast,
         });
         if (!committed.ok) throw Error(committed.reason);
@@ -490,6 +534,87 @@ export function registerCraft(
         } else {
           session = edited.session;
         }
+        return broadcast();
+      }
+
+      case "undo-step": {
+        cancelPlanJob();
+        const undone = applyUndoLastStep(session);
+        if (!undone.ok) throw Error(undone.reason);
+        if (options.goCall) {
+          const dbRes = await options.goCall<{
+            version: number;
+            before: CraftSessionState["item"];
+            steps: CraftStepRecord[];
+          }>("craft_undo_step", { sessionId: session.id });
+          session = {
+            ...undone.session,
+            version: dbRes.version,
+            item: dbRes.before ?? undone.session.item,
+            steps: dbRes.steps,
+          };
+        } else {
+          session = undone.session;
+        }
+        plan = undefined;
+        comparison = undefined;
+        errorMsg = undefined;
+        importError = undefined;
+        await refreshSessionList();
+        broadcast();
+        if (session.goal.some((g) => g.priority === "required")) {
+          return runPlan();
+        }
+        return makeSnapshot();
+      }
+
+      case "switch-session": {
+        cancelPlanJob();
+        persistSession();
+        await loadSessionById(act.sessionId);
+        plan = undefined;
+        comparison = undefined;
+        errorMsg = undefined;
+        importError = undefined;
+        return broadcast();
+      }
+
+      case "create-session": {
+        cancelPlanJob();
+        persistSession();
+        const newId = "proj-" + randomUUID().slice(0, 8);
+        const fresh = defaultSession(
+          act.baseId ?? session.item.baseId,
+          session.catalogPatch,
+          currentPriceSheet().league,
+        );
+        session = {
+          ...fresh,
+          id: newId,
+          title: act.title?.trim() || "Новый проект",
+          manualPrices: { ...session.manualPrices },
+          pinned: session.pinned,
+          collapsed: session.collapsed,
+        };
+        plan = undefined;
+        comparison = undefined;
+        errorMsg = undefined;
+        importError = undefined;
+        persistSession();
+        await refreshSessionList();
+        return broadcast();
+      }
+
+      case "delete-session": {
+        if (act.sessionId === session.id) {
+          throw Error("Нельзя удалить активный проект — сначала переключитесь на другой.");
+        }
+        if (options.goCall) {
+          await options
+            .goCall("craft_reset", { sessionId: act.sessionId })
+            .catch(console.error);
+        }
+        await refreshSessionList();
         return broadcast();
       }
 

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { itemState, type ItemState, type Rules } from "./rules.mts";
+import { currency, itemState, type ItemState, type Rules } from "./rules.mts";
 import { objective, type Objective } from "./objective.mts";
 import { craftLimitsSchema, type CraftLimits } from "./planner.mts";
 import {
@@ -68,8 +68,18 @@ export type PendingProposal = {
   forecast?: CraftStepRecord["forecast"];
 };
 
+export type CraftSessionSummary = {
+  id: string;
+  title: string;
+  league: string;
+  baseId: string;
+  stepsCount: number;
+  updatedAt: number;
+};
+
 export type CraftSessionState = {
   id: string;
+  title?: string;
   version: number;
   league: string;
   catalogPatch: string;
@@ -183,6 +193,93 @@ export function diffItems(
   };
 }
 
+// Infer actual consumables from the concrete item diff when the user deviated
+// from the planned action (e.g. used Chaos/Annul/Quality/Socket instead of Exalt).
+export function inferActualConsumables(
+  r: Rules,
+  before: ItemState,
+  after: ItemState,
+  diff: ItemDiff,
+  plannedConsumables: string[],
+): string[] {
+  if (diff.identical || diff.baseChanged) return [];
+  const added = diff.addedAffixes.length;
+  const removed = diff.removedAffixes.length;
+  const newlyFractured =
+    after.affixes.filter((a) => a.fractured).length >
+    before.affixes.filter((a) => a.fractured).length;
+  const newlyCorrupted = !before.corrupted && !!after.corrupted;
+
+  // If planned consumables match the structural transition shape, trust the plan (preserves omens/tiers!).
+  if (plannedConsumables.length > 0) {
+    const main = plannedConsumables[0];
+    const matchesPlan =
+      (main.includes("UpgradeToMagic") &&
+        before.rarity === "Normal" &&
+        after.rarity === "Magic") ||
+      (main.includes("AddModToMagic") &&
+        before.rarity === "Magic" &&
+        after.rarity === "Magic" &&
+        added > 0) ||
+      (main.includes("UpgradeMagicToRare") &&
+        before.rarity === "Magic" &&
+        after.rarity === "Rare") ||
+      (main.includes("UpgradeToRare") && after.rarity === "Rare" && added >= 2) ||
+      (main.includes("AddModToRare") &&
+        added >= 1 &&
+        removed === 0 &&
+        !newlyFractured) ||
+      (main.includes("RemoveMod") && removed >= 1 && added === 0) ||
+      (main.includes("RerollRare") && removed >= 1 && added >= 1) ||
+      (main.includes("FractureRare") && newlyFractured) ||
+      (main.includes("ModValues") &&
+        added === 0 &&
+        removed === 0 &&
+        diff.changedValues.length > 0) ||
+      (main.includes("Flux") && removed === 1 && added === 1) ||
+      (main.includes("Essence") && after.rarity === "Rare") ||
+      (main.includes("Alloy") && removed === 1 && added === 1) ||
+      (main.includes("Quality") && diff.qualityDelta > 0) ||
+      (main.includes("Socket") && diff.socketsDelta > 0);
+    if (matchesPlan) return plannedConsumables;
+  }
+
+  if (newlyCorrupted) return [currency("CurrencyCorrupt")];
+  if (newlyFractured) return [currency("CurrencyFractureRare")];
+  if (diff.socketsDelta > 0)
+    return Array(diff.socketsDelta).fill(currency("CurrencyAddEquipmentSocket"));
+  if (diff.qualityDelta > 0 && added === 0 && removed === 0) {
+    const qId = r.martial
+      ? currency("CurrencyWeaponQuality")
+      : r.armour
+        ? currency("CurrencyArmourQuality")
+        : r.caster
+          ? currency("CurrencyMagicQuality")
+          : ["LifeFlask", "ManaFlask"].includes(r.cls)
+            ? currency("CurrencyFlaskQuality")
+            : undefined;
+    if (qId) return [qId];
+  }
+  if (before.rarity === "Normal" && after.rarity === "Magic")
+    return [currency("CurrencyUpgradeToMagic")];
+  if (before.rarity === "Magic" && after.rarity === "Magic" && added === 1 && removed === 0)
+    return [currency("CurrencyAddModToMagic")];
+  if (before.rarity === "Magic" && after.rarity === "Rare" && added === 1 && removed === 0)
+    return [currency("CurrencyUpgradeMagicToRare")];
+  if (before.rarity !== "Rare" && after.rarity === "Rare" && added >= 3)
+    return [currency("CurrencyUpgradeToRare")];
+  if (before.rarity === "Rare" && after.rarity === "Rare") {
+    if (added === 1 && removed === 0) return [currency("CurrencyAddModToRare")];
+    if (added === 2 && removed === 0)
+      return [currency("CurrencyAddModToRare"), currency("OmenOnExaltAddTwoMods")];
+    if (added === 0 && removed === 1) return [currency("CurrencyRemoveMod")];
+    if (added === 1 && removed === 1) return [currency("CurrencyRerollRare")];
+    if (added === 0 && removed === 0 && diff.changedValues.length > 0)
+      return [currency("CurrencyModValues")];
+  }
+  return plannedConsumables;
+}
+
 export function proposeExpenses(
   r: Rules,
   sheet: PriceSheet,
@@ -232,14 +329,18 @@ export function createProposal(
   },
 ): PendingProposal {
   const diff = diffItems(r, session.item, after);
+  const inferred = diff.identical
+    ? []
+    : inferActualConsumables(
+        r,
+        session.item,
+        after,
+        diff,
+        options.plannedConsumables ?? [],
+      );
   const proposed = diff.identical
     ? []
-    : proposeExpenses(
-        r,
-        sheet,
-        options.plannedConsumables ?? [],
-        diff.baseChanged,
-      );
+    : proposeExpenses(r, sheet, inferred, diff.baseChanged);
   return {
     operationId: options.operationId,
     baseVersion: session.version,
@@ -337,6 +438,26 @@ export function applyEditStep(
   return {
     ok: true,
     session: { ...session, version: session.version + 1, steps },
+  };
+}
+
+// Pure undo of the latest confirmed step, restoring the item to its `before` snapshot.
+export function applyUndoLastStep(
+  session: CraftSessionState,
+): { ok: true; session: CraftSessionState } | { ok: false; reason: string } {
+  if (!session.steps.length) {
+    return { ok: false, reason: "Нет шагов для отмены." };
+  }
+  const last = session.steps[session.steps.length - 1];
+  return {
+    ok: true,
+    session: {
+      ...session,
+      version: session.version + 1,
+      item: last.before,
+      steps: session.steps.slice(0, -1),
+      pendingProposal: undefined,
+    },
   };
 }
 

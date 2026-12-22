@@ -4,6 +4,7 @@ import {
   ChevronUp,
   ExternalLink,
   GripVertical,
+  Hammer,
   Settings,
   Search,
   Sigma,
@@ -550,6 +551,15 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
                 ? " · Допуск −10%"
                 : " · Свой выбор")}
         </span>
+        {["Normal", "Magic", "Rare"].includes(item.rarity) && (
+          <button
+            aria-label="Открыть в Item Craft Helper"
+            title="Открыть эту вещь в Item Craft Helper"
+            onClick={() => window.lens.sendToCraft(p.text)}
+          >
+            <Hammer size={16} />
+          </button>
+        )}
         <button aria-label="Настройки" onClick={() => window.lens.settings()}>
           <Settings size={17} />
         </button>

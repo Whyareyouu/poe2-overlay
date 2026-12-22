@@ -39,12 +39,74 @@ function clean(line: string) {
   );
 }
 
+const CATALYST_LABEL_TO_TAG: Record<string, string> = {
+  life: "life",
+  mana: "mana",
+  defence: "defences",
+  defences: "defences",
+  defense: "defences",
+  defenses: "defences",
+  physical: "physical",
+  fire: "fire",
+  cold: "cold",
+  lightning: "lightning",
+  chaos: "chaos",
+  attack: "attack",
+  caster: "caster",
+  speed: "speed",
+  attribute: "attribute",
+  attributes: "attribute",
+  minion: "minion",
+};
+
+function parseCatalystLine(
+  r: Rules,
+  text: string,
+): { catalyst?: string; tag?: string; quality?: number } {
+  const m = text.match(/^Quality \(([^)]+?)(?: Modifiers?)?\): \+(\d+)%/im);
+  if (!m) return {};
+  const label = m[1].trim().toLowerCase();
+  const tag = CATALYST_LABEL_TO_TAG[label];
+  const quality = Number(m[2]);
+  if (!tag || !Number.isInteger(quality) || quality < 0) return {};
+  const wantKind = r.jewel ? "jewel_catalyst" : "catalyst";
+  const wantTag = tag + "_catalyst";
+  const id = Object.keys(r.c.consumables).find(
+    (k) =>
+      r.c.consumables[k] === wantKind &&
+      r.c.data.base_items[k]?.tags.includes(wantTag),
+  );
+  return { catalyst: id, tag, quality };
+}
+
+function unscaleCatalystStat(
+  displayed: number,
+  min: number,
+  max: number,
+  catQual: number,
+): number {
+  const scale = (v: number) => Math.trunc((v * (100 + catQual)) / 100);
+  // Search exact pre-catalyst integer roll in [min, max] matching displayed value.
+  for (let v = min; v <= max; v++) {
+    if (scale(v) === displayed) return v;
+  }
+  return displayed;
+}
+
 // Match complete lines, not Trade IDs or averages. RePoE's text can
 // present a different order than the advanced clipboard description.
-function readRolls(m: Mod, lines: string[]) {
+function readRolls(
+  m: Mod,
+  lines: string[],
+  catalystTag?: string,
+  catQual = 0,
+) {
   if (!m.text || !lines.length) return;
   const templates = plainText(m.text).split("\n");
   if (templates.length !== lines.length) return;
+  const enhanced =
+    !!catalystTag && catQual > 0 && m.implicit_tags.includes(catalystTag);
+  const scaleInt = (v: number) => Math.trunc((v * (100 + catQual)) / 100);
   const remaining = lines.map(clean);
   const values: number[] = [];
   for (const template of templates) {
@@ -58,9 +120,16 @@ function readRolls(m: Mod, lines: string[]) {
     if (
       given.length &&
       (given.length !== expected.length ||
-        given.some(
-          (g, i) => +g[1] !== +expected[i][1] || +g[2] !== +expected[i][2],
-        ))
+        given.some((g, i) => {
+          const gLo = +g[1],
+            gHi = +g[2],
+            eLo = +expected[i][1],
+            eHi = +expected[i][2];
+          if (gLo === eLo && gHi === eHi) return false;
+          if (enhanced && gLo === scaleInt(eLo) && gHi === scaleInt(eHi))
+            return false;
+          return true;
+        }))
     )
       return;
     values.push(
@@ -73,7 +142,10 @@ function readRolls(m: Mod, lines: string[]) {
     );
     if (
       fixed.length === values.length &&
-      fixed.every((x, i) => x === values[i])
+      fixed.every(
+        (x, i) =>
+          x === values[i] || (enhanced && scaleInt(x) === values[i]),
+      )
     )
       return m.stats.map((s) => s.min);
     return;
@@ -84,17 +156,25 @@ function readRolls(m: Mod, lines: string[]) {
   );
   if (visible.length !== values.length) return;
   let index = 0;
-  const raw = m.stats.map((s) =>
-    s.id.startsWith("local_weapon_implicit_hidden_")
-      ? s.min === s.max
-        ? s.min
-        : NaN
-      : rawValue(s.id, values[index++]),
-  );
+  const raw = m.stats.map((s) => {
+    if (s.id.startsWith("local_weapon_implicit_hidden_")) {
+      return s.min === s.max ? s.min : NaN;
+    }
+    const rawVal = rawValue(s.id, values[index++]);
+    return enhanced
+      ? unscaleCatalystStat(rawVal, s.min, s.max, catQual)
+      : rawVal;
+  });
   if (validValues(m, raw)) return raw;
 }
 
-function candidates(r: Rules, item: ItemState, block: ModifierBlock) {
+function candidates(
+  r: Rules,
+  item: ItemState,
+  block: ModifierBlock,
+  catalystTag?: string,
+  catQual = 0,
+) {
   const name = block.header?.match(/"([^"]+)"/)?.[1];
   const isCraftedFlag =
     !!block.flags?.crafted || block.tag === "crafted";
@@ -114,7 +194,7 @@ function candidates(r: Rules, item: ItemState, block: ModifierBlock) {
     if (!implicit && !via && m.required_level > (item.ilvl ?? 0)) return;
     const willBeCrafted = forceCrafted || crafted({ modId, via });
     if (!implicit && willBeCrafted !== isCraftedFlag) return;
-    const values = readRolls(m, block.lines);
+    const values = readRolls(m, block.lines, catalystTag, catQual);
     if (!values) return;
     options.push({
       modId,
@@ -146,7 +226,7 @@ function candidates(r: Rules, item: ItemState, block: ModifierBlock) {
           const m = r.mods[id];
           if (block.side && block.side !== m.generation_type) continue;
           if (name && m.name && name !== m.name) continue;
-          const values = readRolls(m, block.lines);
+          const values = readRolls(m, block.lines, catalystTag, catQual);
           if (!values) continue;
           options.push({
             modId: id,
@@ -175,6 +255,8 @@ function readBlocks(
   item: ItemState,
   blocks: ModifierBlock[],
   issues: Clarification[],
+  catalystTag?: string,
+  catQual = 0,
 ) {
   const unresolved: ModifierBlock[] = [];
   const plain = blocks.filter((b) => !b.header && isAffix(b.tag));
@@ -234,7 +316,7 @@ function readBlocks(
       }
       continue;
     }
-    const matches = candidates(r, item, block);
+    const matches = candidates(r, item, block, catalystTag, catQual);
     if (
       matches.length !== 1 ||
       (!block.header && hybridLines.has(shape(text)))
@@ -413,19 +495,38 @@ export function importItem(c: Catalog, text: string, baseId?: string) {
   if (issues.length || !selected)
     return { status: "unknown" as const, blocks, issues };
   const r = rulesFor(c, selected);
+  const catInfo = parseCatalystLine(r, text);
+  const plainQualityMatch = text.match(/^Quality: \+(\d+)%/m);
+  const plainQuality = plainQualityMatch ? Number(plainQualityMatch[1]) : 0;
+  const doubleCorrupted = /^Twice Corrupted$/m.test(text);
+  const quality = r.dualQuality
+    ? plainQuality
+    : catInfo.quality ?? copy.quality;
+  const catalystQuality = r.dualQuality ? catInfo.quality : undefined;
+  const catQual = r.dualQuality ? (catalystQuality ?? 0) : (catInfo.catalyst ? quality : 0);
   const item = itemState.parse({
     baseId: selected,
     rarity,
     ilvl: copy.itemLevel ?? null,
     gemLevel,
-    quality: copy.quality,
+    quality,
+    ...(catInfo.catalyst ? { catalyst: catInfo.catalyst } : {}),
+    ...(catalystQuality !== undefined ? { catalystQuality } : {}),
     sockets: copy.sockets,
-    corrupted: copy.corrupted,
+    corrupted: copy.corrupted || doubleCorrupted,
+    ...(doubleCorrupted ? { doubleCorrupted: true } : {}),
     mirrored: copy.mirrored,
     unidentified: !copy.identified,
     sanctified: /^Sanctified$/m.test(text),
   });
-  const unresolved = readBlocks(r, item, blocks, issues);
+  const unresolved = readBlocks(
+    r,
+    item,
+    blocks,
+    issues,
+    catInfo.tag,
+    catQual,
+  );
   const calculated = calculateItem(r, item);
   issues.push(...calculated.issues);
   if (!issues.length) compareDescription(text, description, calculated, issues);

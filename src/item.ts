@@ -463,7 +463,7 @@ export function parseDescription(text: string) {
       if (
         !line ||
         line.startsWith("(") ||
-        /^(-{3}|Note:|Item |Rarity:|Stack Size:|Corrupted$|Mirrored$|Sanctified$|Fractured Item$|Uses Remaining:|Quality:|Requirements:|Sockets:|Waystone Tier:)/.test(
+        /^(-{3}|Note:|Item |Rarity:|Stack Size:|Corrupted$|Twice Corrupted$|Mirrored$|Sanctified$|Fractured Item$|Uses Remaining:|Quality(?:\s*\([^)]+\))?:|Requirements:|Sockets:|Waystone Tier:)/.test(
           line,
         )
       )

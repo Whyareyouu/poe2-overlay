@@ -17,11 +17,22 @@ import { goalSources, checkGoal } from "./goal.mts";
 import { objective, evaluateGoal } from "./objective.mts";
 import { importItem } from "./import.mts";
 import { readJson } from "./schema.mts";
-import { oddsTable } from "./odds.mts";
+import {
+  ODDS_ENGINE_VERSION,
+  fillRolls,
+  oddsTable,
+  random,
+  sampleAction,
+} from "./odds.mts";
+import { action, actionFamily } from "./actions.mts";
 import { craftLimitsSchema, planCraft } from "./planner.mts";
 import { priceSheetSchema } from "./pricing.mts";
 import { compareStrategies } from "./strategies.mts";
-import { diffItems, proposeExpenses } from "./session.mts";
+import {
+  diffItems,
+  inferActualConsumables,
+  proposeExpenses,
+} from "./session.mts";
 import type { loadCatalog } from "./store.mts";
 
 const request = z.discriminatedUnion("kind", [
@@ -56,6 +67,15 @@ const request = z.discriminatedUnion("kind", [
     priceSheet: priceSheetSchema,
     plannedConsumables: z.array(z.string()).default([]),
   }),
+  z.strictObject({
+    kind: z.literal("simulate-step"),
+    item: itemState,
+    actionId: z.string().min(1),
+    omens: z.array(z.string()).default([]),
+    outcomes: z.array(z.string()).default([]),
+    seed: z.int().optional(),
+    includeLegacy: z.boolean().optional(),
+  }),
 ]);
 export type CraftRequest = z.infer<typeof request>;
 type Snapshot = ReturnType<typeof loadCatalog>;
@@ -68,7 +88,23 @@ function catalog({ catalog: c, release, fallback }: Snapshot) {
       return { id, name, cls, level: drop_level };
     })
     .sort((a, b) => a.name.localeCompare(b.name));
-  return { kind: "catalog" as const, bases, release, fallback };
+  const seenNames = new Set<string>();
+  const consumables = Object.entries(c.consumables)
+    .map(([id, kind]) => {
+      const b = c.data.base_items[id];
+      return { id, name: b?.name ?? "", kind, release: b?.release_state };
+    })
+    .filter(
+      (x) =>
+        x.name &&
+        !x.name.includes("[DNT]") &&
+        x.release === "released" &&
+        !seenNames.has(x.name) &&
+        (seenNames.add(x.name), true),
+    )
+    .map(({ id, name, kind }) => ({ id, name, kind }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  return { kind: "catalog" as const, bases, consumables, release, fallback };
 }
 
 function read(
@@ -191,12 +227,45 @@ function inspect(
       ...describe({ modId: item.secondCorruption }),
       values: item.secondCorruptionValues,
     });
+  const availableAugments = [...r.augments]
+    .filter((id) => r.c.data.base_items[id]?.release_state === "released")
+    .map((id) => ({
+      id,
+      name: name(id),
+      effect: plainText(r.augmentLines.get(id) ?? ""),
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const wantCatKind = r.jewel
+    ? "jewel_catalyst"
+    : r.canCatalyst
+      ? "catalyst"
+      : undefined;
+  const availableCatalysts = wantCatKind
+    ? Object.keys(r.c.consumables)
+        .filter(
+          (id) =>
+            r.c.consumables[id] === wantCatKind &&
+            r.c.data.base_items[id]?.release_state === "released",
+        )
+        .map((id) => ({ id, name: name(id) }))
+        .sort((a, b) => a.name.localeCompare(b.name))
+    : [];
+  const revealPool = [...new Set([...r.desecrated, ...r.normal, ...r.extraNormal])]
+    .map((modId) => describe({ modId }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+
   return {
     kind: "inspect" as const,
     options,
     affixes,
     tags: r.b.base.tags,
     magicOnly: r.magicOnly,
+    canCatalyst: r.canCatalyst || r.jewel,
+    dualQuality: r.dualQuality,
+    maxSockets: r.armour || r.martial || r.caster ? (r.cls === "Body Armour" || r.b.base.tags.includes("twohand") ? 2 : 1) : r.gem ? 5 : 0,
+    availableAugments,
+    availableCatalysts,
+    revealPool,
     implicits: r.b.base.implicits.map((modId) => describe({ modId })),
     augments: item.augments
       .filter((id) => r.augments.has(id))
@@ -229,17 +298,152 @@ export function createBuilder(snapshot: Snapshot) {
       const rTarget = diff.baseChanged
         ? rulesForBase(data.after.baseId)
         : rBefore;
+      const inferred = diff.identical
+        ? []
+        : inferActualConsumables(
+            rTarget,
+            data.before,
+            data.after,
+            diff,
+            data.plannedConsumables,
+          );
       const proposed = diff.identical
         ? []
-        : proposeExpenses(
-            rTarget,
-            data.priceSheet,
-            data.plannedConsumables,
-            diff.baseChanged,
-          );
+        : proposeExpenses(rTarget, data.priceSheet, inferred, diff.baseChanged);
       return { kind: "diff-propose" as const, diff, proposed };
     }
     const r = rulesForBase(data.item.baseId);
+    if (data.kind === "simulate-step") {
+      const rng = random(data.seed ?? (Date.now() & 0x7fffffff));
+      const leagueMode = data.includeLegacy ? "standard" : "league";
+      const fam = actionFamily(r, data.actionId);
+      // Forgemark 2-stage sandbox: mark chosen victim -> reforge_marks!
+      if (fam === "forgemark" && data.outcomes.length === 1) {
+        const marked = action(r, data.item, {
+          id: data.actionId,
+          outcomes: data.outcomes,
+          leagueMode,
+        });
+        if (marked.status !== "applied") {
+          return {
+            kind: "simulate-step" as const,
+            ok: false as const,
+            reason: "reason" in marked ? marked.reason : "Шаг недоступен.",
+          };
+        }
+        const leaf = sampleAction(
+          r,
+          marked.item,
+          { id: "reforge_marks", omens: [], outcomes: [], inputs: [], leagueMode },
+          rng,
+          { allowIntervalWeights: true },
+        );
+        if ("reason" in leaf || !leaf.item) {
+          return {
+            kind: "simulate-step" as const,
+            ok: false as const,
+            reason: "reason" in leaf ? leaf.reason : "Предмет завершил ветвь.",
+          };
+        }
+        const nextItem = fillRolls(r, leaf.item, rng).item;
+        const diff = diffItems(r, data.item, nextItem);
+        return {
+          kind: "simulate-step" as const,
+          ok: true as const,
+          item: nextItem,
+          summary: diff.summary,
+          engineVersion: ODDS_ENGINE_VERSION,
+        };
+      }
+      // Quality / Catalyst / Rune / Socket / Choose direct application:
+      const direct = action(r, data.item, {
+        id: data.actionId,
+        omens: data.omens,
+        outcomes: data.outcomes,
+        leagueMode,
+      });
+      if (direct.status === "applied") {
+        const nextItem = fillRolls(r, direct.item, rng).item;
+        const diff = diffItems(r, data.item, nextItem);
+        return {
+          kind: "simulate-step" as const,
+          ok: true as const,
+          item: nextItem,
+          summary: diff.summary,
+          engineVersion: ODDS_ENGINE_VERSION,
+        };
+      }
+      if (direct.status === "ready" && direct.step === "quality") {
+        const appliedQ = action(r, data.item, {
+          id: data.actionId,
+          quality: 20,
+          leagueMode,
+        });
+        if (appliedQ.status === "applied") {
+          const diff = diffItems(r, data.item, appliedQ.item);
+          return {
+            kind: "simulate-step" as const,
+            ok: true as const,
+            item: appliedQ.item,
+            summary: diff.summary,
+            engineVersion: ODDS_ENGINE_VERSION,
+          };
+        }
+      }
+      if (direct.status === "ready" && direct.step === "socket" && direct.options.length) {
+        const appliedS = action(r, data.item, {
+          id: data.actionId,
+          outcomes: [direct.options[0]],
+          leagueMode,
+        });
+        if (appliedS.status === "applied") {
+          const diff = diffItems(r, data.item, appliedS.item);
+          return {
+            kind: "simulate-step" as const,
+            ok: true as const,
+            item: appliedS.item,
+            summary: diff.summary,
+            engineVersion: ODDS_ENGINE_VERSION,
+          };
+        }
+      }
+      const leaf = sampleAction(
+        r,
+        data.item,
+        {
+          id: data.actionId,
+          omens: data.omens,
+          outcomes: data.outcomes,
+          inputs: [],
+          leagueMode,
+        },
+        rng,
+        { allowIntervalWeights: true },
+      );
+      if ("reason" in leaf) {
+        return {
+          kind: "simulate-step" as const,
+          ok: false as const,
+          reason: leaf.reason,
+        };
+      }
+      if (!leaf.item) {
+        return {
+          kind: "simulate-step" as const,
+          ok: false as const,
+          reason: `Терминальный исход: ${leaf.outcome ?? "завершено"}.`,
+        };
+      }
+      const nextItem = fillRolls(r, leaf.item, rng).item;
+      const diff = diffItems(r, data.item, nextItem);
+      return {
+        kind: "simulate-step" as const,
+        ok: true as const,
+        item: nextItem,
+        summary: diff.summary,
+        engineVersion: ODDS_ENGINE_VERSION,
+      };
+    }
     if (data.kind === "inspect") return inspect(r, data.item, data.goal);
     if (data.kind === "odds") {
       return {

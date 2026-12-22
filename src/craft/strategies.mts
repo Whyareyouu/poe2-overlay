@@ -62,11 +62,20 @@ function comparableCost(p: CraftPlan): number {
   return p.cost.expectedTotalCost;
 }
 
+function isIncompleteOrGap(p: CraftPlan): boolean {
+  return (
+    p.source === "gap" ||
+    ((p.unknownRuns ?? 0) > 0 && p.completed === 0) ||
+    ((p.unknownRuns ?? 0) > p.runs * 0.25 && p.runs > 0)
+  );
+}
+
 // Plan `a` dominates `b` if `a` is at least as good on cost, success, and risk,
-// and strictly better on at least one. A plan with incomplete prices can never
-// dominate a plan with complete prices!
+// and strictly better on at least one. A plan with incomplete prices or unmodelled
+// unknown runs can never dominate a complete plan!
 function dominates(a: CraftPlan, b: CraftPlan, budgetMode: boolean): boolean {
   if (!a.cost.complete && b.cost.complete) return false;
+  if (isIncompleteOrGap(a) && !isIncompleteOrGap(b)) return false;
   const costA = comparableCost(a);
   const costB = comparableCost(b);
   const succA = primaryChance(a, budgetMode);
@@ -90,7 +99,17 @@ function dominates(a: CraftPlan, b: CraftPlan, budgetMode: boolean): boolean {
 function tieBreakWanted(a: CraftPlan, b: CraftPlan) {
   const scoreA = a.wantedRate - a.unwantedRate;
   const scoreB = b.wantedRate - b.unwantedRate;
-  return scoreB - scoreA;
+  if (Math.abs(scoreB - scoreA) > 1e-9) return scoreB - scoreA;
+  // Prefer exact/MDP plans over noisy Monte Carlo on ties.
+  const exactRank = (p: CraftPlan) =>
+    p.solverKind === "auxiliary"
+      ? 4
+      : p.solverKind === "exact_step" || p.solverKind === "mdp"
+        ? 3
+        : p.source === "interval_weights"
+          ? 2
+          : 1;
+  return exactRank(b) - exactRank(a);
 }
 
 export function compareStrategies(
@@ -139,26 +158,34 @@ export function compareStrategies(
     };
   }
 
-  // 1. Identify Pareto-undominated set.
+  // 1. Identify Pareto-undominated set (excluding gap/all-unknown plans when solid plans exist).
+  const solidExist = plans.some((p) => !isIncompleteOrGap(p));
   const paretoFlags = plans.map(
-    (p, i) => !plans.some((other, j) => i !== j && dominates(other, p, budgetMode)),
+    (p, i) =>
+      (!solidExist || !isIncompleteOrGap(p)) &&
+      !plans.some((other, j) => i !== j && dominates(other, p, budgetMode)),
   );
   const frontIndices = paretoFlags
     .map((ok, i) => (ok ? i : -1))
     .filter((i) => i >= 0);
 
   // Active plans that actually advance toward the goal (never reward inaction).
-  const activeIndices = frontIndices.filter(
-    (i) =>
-      primaryChance(plans[i], budgetMode) > 0 ||
-      plans[i].nextStep.stepProgress > 0 ||
-      plans[i].nextStep.kind === "action",
+  const positiveIndices = frontIndices.filter(
+    (i) => primaryChance(plans[i], budgetMode) > 0,
   );
+  const activeIndices = positiveIndices.length
+    ? positiveIndices
+    : frontIndices.filter(
+        (i) =>
+          plans[i].nextStep.stepProgress > 0 ||
+          plans[i].nextStep.kind === "action",
+      );
   const pool = activeIndices.length ? activeIndices : frontIndices;
 
   // 2. Economical: lowest expectedTotalCost strictly among complete-priced achieving plans.
   const pricedAchieving = pool.filter(
     (i) =>
+      !isIncompleteOrGap(plans[i]) &&
       plans[i].cost.complete &&
       plans[i].cost.expectedTotalCost !== null &&
       primaryChance(plans[i], budgetMode) > 0,

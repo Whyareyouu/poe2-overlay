@@ -51,6 +51,21 @@ type CraftCommitRequest struct {
 	Step            CraftStep       `json:"step"`
 }
 
+type CraftSessionSummary struct {
+	ID         string `json:"id"`
+	Title      string `json:"title"`
+	League     string `json:"league"`
+	BaseID     string `json:"baseId"`
+	StepsCount int    `json:"stepsCount"`
+	UpdatedAt  int64  `json:"updatedAt"`
+}
+
+type CraftUndoResult struct {
+	Version int             `json:"version"`
+	Before  json.RawMessage `json:"before"`
+	Steps   []CraftStep     `json:"steps"`
+}
+
 type CraftCommitResult struct {
 	Version    int         `json:"version"`
 	Duplicated bool        `json:"duplicated"`
@@ -424,4 +439,116 @@ func (s *Store) ResetCraftSession(sessionID string) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+func (s *Store) ListCraftSessions() ([]CraftSessionSummary, error) {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	rows, err := s.db.Query(
+		`SELECT cs.id, cs.league, cs.state_json, cs.updated_at,
+		        (SELECT COUNT(*) FROM craft_steps st WHERE st.session_id = cs.id)
+		 FROM craft_sessions cs
+		 ORDER BY cs.updated_at DESC`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []CraftSessionSummary{}
+	for rows.Next() {
+		var id, league, stateStr string
+		var updatedAt int64
+		var stepsCount int
+		if err := rows.Scan(&id, &league, &stateStr, &updatedAt, &stepsCount); err != nil {
+			return nil, err
+		}
+		var meta struct {
+			Title string `json:"title"`
+			Item  struct {
+				BaseID string `json:"baseId"`
+			} `json:"item"`
+		}
+		_ = json.Unmarshal([]byte(stateStr), &meta)
+		out = append(out, CraftSessionSummary{
+			ID:         id,
+			Title:      meta.Title,
+			League:     league,
+			BaseID:     meta.Item.BaseID,
+			StepsCount: stepsCount,
+			UpdatedAt:  updatedAt,
+		})
+	}
+	return out, rows.Err()
+}
+
+// UndoLastCraftStep atomically removes the latest recorded step and restores
+// the item snapshot from its before_json.
+func (s *Store) UndoLastCraftStep(sessionID string) (*CraftUndoResult, error) {
+	if sessionID == "" {
+		sessionID = "active"
+	}
+	s.lock.Lock()
+	defer s.lock.Unlock()
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var opID, beforeStr string
+	err = tx.QueryRow(
+		`SELECT operation_id, before_json FROM craft_steps
+		 WHERE session_id=? ORDER BY seq DESC LIMIT 1`,
+		sessionID,
+	).Scan(&opID, &beforeStr)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, errors.New("нет шагов для отмены")
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	if _, err := tx.Exec("DELETE FROM craft_expenses WHERE operation_id=?", opID); err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec("DELETE FROM craft_steps WHERE operation_id=?", opID); err != nil {
+		return nil, err
+	}
+
+	var curVer int
+	var stateStr string
+	err = tx.QueryRow(
+		"SELECT version, state_json FROM craft_sessions WHERE id=?",
+		sessionID,
+	).Scan(&curVer, &stateStr)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	nextVer := curVer + 1
+	if stateStr != "" {
+		var body map[string]json.RawMessage
+		if json.Unmarshal([]byte(stateStr), &body) == nil {
+			body["item"] = json.RawMessage(beforeStr)
+			if updatedBytes, mErr := json.Marshal(body); mErr == nil {
+				_, _ = tx.Exec(
+					"UPDATE craft_sessions SET version=?, state_json=?, updated_at=? WHERE id=?",
+					nextVer, string(updatedBytes), time.Now().Unix(), sessionID,
+				)
+			}
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	steps, err := s.loadStepsLocked(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	return &CraftUndoResult{
+		Version: nextVer,
+		Before:  json.RawMessage(beforeStr),
+		Steps:   steps,
+	}, nil
 }

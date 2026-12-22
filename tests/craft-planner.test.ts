@@ -529,3 +529,194 @@ test("P1-5 Premature Divine fixed; P2 protect excludes Hysteria; non-restartable
     }
   }
 });
+
+test("MDP eliminates survivorship bias on 3P/2S boots, solves 4-mod crafts with exact >0% odds, supports interval weights on rings, auxiliary rune shortcuts, and static total reachability", () => {
+  const fullPrices: Partial<PriceSheet> = {
+    ...fixedPrices,
+    market: {
+      ...fixedPrices.market,
+      "Greater Orb of Transmutation": 1,
+      "Perfect Orb of Transmutation": 5,
+      "Greater Orb of Augmentation": 1,
+      "Perfect Orb of Augmentation": 5,
+      "Greater Regal Orb": 5,
+      "Perfect Regal Orb": 20,
+      "Greater Exalted Orb": 5,
+      "Perfect Exalted Orb": 25,
+      "Greater Chaos Orb": 30,
+      "Perfect Chaos Orb": 100,
+      "Omen of Sinistral Exaltation": 15,
+      "Omen of Dextral Exaltation": 15,
+      "Omen of Greater Exaltation": 20,
+      "Omen of Sinistral Annulment": 30,
+      "Omen of Dextral Annulment": 30,
+      "Omen of Whittling": 80,
+      "Omen of Sinistral Erasure": 60,
+      "Omen of Dextral Erasure": 60,
+      "Blazing Flux": 2,
+      "Chilling Flux": 2,
+      "Crackling Flux": 2,
+      "Desert Rune": 0.5,
+      "Artificer's Orb": 2,
+    },
+    basePrice: 10,
+  };
+
+  // 1. Survivorship bias regression: 3P/2S boots needing FireResist8 must NEVER crown Blazing Flux as 100% winner!
+  const bid = findBase("Rawhide Boots");
+  const r = rulesFor(snapshot.catalog, bid);
+  const minVals = (id: string) => r.mods[id].stats.map((s) => s.min);
+  const boots3p2s = itemState.parse({
+    baseId: bid,
+    rarity: "Rare",
+    ilvl: 82,
+    affixes: [
+      { modId: "MovementVelocity6", values: minVals("MovementVelocity6") },
+      { modId: "IncreasedLife8", values: minVals("IncreasedLife8") },
+      { modId: "IncreasedMana1", values: minVals("IncreasedMana1") },
+      { modId: "ColdResist7", values: minVals("ColdResist7") },
+      { modId: "LightningResist7", values: minVals("LightningResist7") },
+    ],
+  });
+  const res3p2s = planCraft(
+    r,
+    boots3p2s,
+    [
+      reqGroup([mod("MovementVelocity6")]),
+      reqGroup([mod("IncreasedLife8")]),
+      reqGroup([mod("FireResist8")]),
+    ],
+    fullPrices,
+  );
+  expect(res3p2s.status).toBe("planned");
+  expect(res3p2s.desecrationGuide).toBeDefined();
+  const fluxWinner = res3p2s.plans.find(
+    (p) =>
+      p.nextStep.actionId === currency("CurrencyArcaneFluxFire") &&
+      p.attemptSuccess >= 0.99,
+  );
+  expect(fluxWinner).toBeUndefined();
+  expect(
+    res3p2s.plans.some(
+      (p) =>
+        p.solverKind === "mdp" &&
+        p.nextStep.actionId?.includes("CurrencyAddModToRare"),
+    ),
+  ).toBe(true);
+
+  // 2. Rare 4-mod goal from Normal Boots solves analytically via MDP with strictly positive odds & finite expected cost!
+  const normalBoots = itemState.parse({ baseId: bid, rarity: "Normal", ilvl: 82 });
+  const res4mod = planCraft(
+    r,
+    normalBoots,
+    [
+      reqGroup([mod("MovementVelocity6")]),
+      reqGroup([mod("IncreasedLife7")]),
+      reqGroup(
+        [mod("FireResist7"), mod("ColdResist7"), mod("LightningResist7")],
+        2,
+      ),
+    ],
+    fullPrices,
+  );
+  expect(res4mod.status).toBe("planned");
+  expect(
+    res4mod.plans.some(
+      (p) =>
+        p.solverKind === "mdp" &&
+        p.attemptSuccess > 0 &&
+        p.cost.expectedTotalCost !== null &&
+        p.cost.complete &&
+        (p.stepsPreview?.length ?? 0) >= 2,
+    ),
+  ).toBe(true);
+
+  // 3. Partial-weight Gold Ring works via honest interval weight estimation!
+  const ringId = findBase("Gold Ring");
+  const rRing = rulesFor(snapshot.catalog, ringId);
+  const imp = rRing.b.base.implicits[0];
+  const ring = itemState.parse({
+    baseId: ringId,
+    rarity: "Rare",
+    ilvl: 82,
+    implicitValues: { [imp]: [rRing.mods[imp].stats[0].min] },
+    affixes: [{ modId: "IncreasedLife5", values: [rRing.mods.IncreasedLife5.stats[0].min] }],
+  });
+  const resRing = planCraft(
+    rRing,
+    ring,
+    [reqGroup([mod("FireResist7")])],
+    fullPrices,
+  );
+  expect(resRing.status).toBe("planned");
+  expect(
+    resRing.plans.some(
+      (p) =>
+        p.source === "interval_weights" &&
+        p.accuracyLabel === "интервальная оценка" &&
+        (p.missingWeightMods?.length ?? 0) > 0 &&
+        p.attemptSuccess > 0,
+    ),
+  ).toBe(true);
+
+  // 4. Deterministic Auxiliary Rune shortcut solves Boots 31% Fire + 1 Socket -> Fire >= 40 at 100% / 0% risk!
+  const socketBoots = itemState.parse({
+    baseId: bid,
+    rarity: "Rare",
+    ilvl: 82,
+    sockets: 1,
+    affixes: [{ modId: "FireResist6", values: [31] }],
+  });
+  const resAux = planCraft(
+    r,
+    socketBoots,
+    [reqGroup([total("fire", 40)])],
+    fullPrices,
+  );
+  expect(resAux.status).toBe("planned");
+  const runePlan = resAux.plans.find((p) => p.solverKind === "auxiliary");
+  expect(runePlan).toBeDefined();
+  expect(runePlan?.attemptSuccess).toBe(1);
+  expect(runePlan?.risk.total).toBe(0);
+  expect(runePlan?.cost.stepCost).toBeCloseTo(0.5, 5);
+
+  // 5. Provably impossible total goal (pDPS >= 5000 on bow) is immediately rejected as blocked!
+  const bow = makeItem("Obliterator Bow", { rarity: "Normal", ilvl: 82 });
+  const rBow = rulesFor(snapshot.catalog, bow.baseId);
+  const impossible = planCraft(
+    rBow,
+    bow,
+    [reqGroup([total("pdps", 5000)])],
+    fullPrices,
+  );
+  expect(impossible.status).toBe("blocked");
+  expect(impossible.searchStats.exploredStates).toBe(0);
+
+  // 6. Victim risk breakdown is populated for Annul/Fracture!
+  const boots4 = itemState.parse({
+    baseId: bid,
+    rarity: "Rare",
+    ilvl: 82,
+    affixes: [
+      { modId: "IncreasedLife1", values: [10] },
+      { modId: "IncreasedMana1", values: [10] },
+      { modId: "Dexterity1", values: [5] },
+      { modId: "FireResist1", values: [6] },
+    ],
+  });
+  const fracRes = planCraft(
+    r,
+    boots4,
+    [reqGroup([mod("IncreasedLife8")])],
+    fullPrices,
+  );
+  const fracPlan = fracRes.plans.find(
+    (p) => p.nextStep.actionId === currency("CurrencyFractureRare"),
+  );
+  expect(fracPlan?.nextStep.victims?.length).toBe(4);
+  expect(
+    fracPlan?.nextStep.victims?.some(
+      (v) => v.modId === "IncreasedLife1" && v.verdict === "brick",
+    ),
+  ).toBe(true);
+});

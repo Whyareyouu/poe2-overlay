@@ -5,7 +5,19 @@ import {
   availableActions,
   omenOptions,
 } from "./actions.mts";
-import { evaluateGoal, goalProgress, type Objective } from "./objective.mts";
+import {
+  contributingModsForTotal,
+  evaluateGoal,
+  goalProgress,
+  type Objective,
+} from "./objective.mts";
+import {
+  canCompileMdp,
+  computeVictimBreakdown,
+  solveCraftMdp,
+  type StepTimelineEntry,
+  type VictimOutcome,
+} from "./mdp.mts";
 import {
   ODDS_ENGINE_VERSION,
   actionOdds,
@@ -33,7 +45,11 @@ import {
 } from "./pricing.mts";
 import { calculateItem } from "./properties.mts";
 import {
+  activeInfluenceTags,
   currency,
+  influenceMechanicToRune,
+  influenceTagForMod,
+  isSocketBound,
   limits as slotLimits,
   remainingSlots,
   type ItemState,
@@ -53,6 +69,8 @@ export const craftLimitsSchema = z.strictObject({
   allowRestart: z.boolean().default(true),
   // Allow legacy / Standard-only consumables (discontinued omens, Vertebrae). False by default for active league.
   includeLegacyConsumables: z.boolean().default(false),
+  // Allow conservative interval weight estimation for partial-weight PoE2DB pools (Bow, Ring, Amulet, Wand, etc.).
+  allowIntervalWeights: z.boolean().default(true),
   // Deferred budget mode: undefined means no monetary limit (default).
   budget: z.number().positive().optional(),
   // Search and simulation bounds.
@@ -80,6 +98,8 @@ export type PlannedStep = {
   stepProgress: number;
   risk: RiskMetrics;
   source: OddsSource;
+  victims?: VictimOutcome[];
+  isAuxiliary?: boolean;
 };
 
 export type PlanBranch = {
@@ -124,8 +144,13 @@ export type CraftPlan = {
   deviationAdvice: string;
   attemptSuccess: number;
   horizonSuccess?: number;
+  conditionalSuccess?: number;
   ci: ConfidenceInterval;
   unfinishedBounds?: UnfinishedBounds;
+  weightBounds?: { low: number; high: number };
+  missingWeightMods?: string[];
+  stepsPreview?: StepTimelineEntry[];
+  solverKind?: "mdp" | "exact_step" | "simulation" | "auxiliary" | "reveal";
   runs: number;
   completed: number;
   unfinished: number;
@@ -141,10 +166,22 @@ export type CraftPlan = {
   restartsAllowed: boolean;
   accuracyLabel:
     | "точный расчёт"
+    | "интервальная оценка"
     | "оценка симуляцией"
     | "лучший из найденных"
     | "ручной выбор";
   limitations: string[];
+};
+
+export type DesecrationGuidance = {
+  boneId: string;
+  boneName: string;
+  targetSide?: Side;
+  directionOmen?: { id: string; name: string; needed: boolean; reason: string };
+  lichOmen?: { id: string; name: string; faction: string };
+  echoesNote: string;
+  removalCost: { label: string; cost: CostBreakdown } | null;
+  warning?: string;
 };
 
 export type UnmodelledActionNote = {
@@ -181,6 +218,7 @@ export type PlanResult = {
   reason: string;
   plans: CraftPlan[];
   revealDecision?: RevealDecision;
+  desecrationGuide?: DesecrationGuidance;
   unmodelledActions: UnmodelledActionNote[];
   searchStats: {
     exploredStates: number;
@@ -271,6 +309,7 @@ function summarizeGoalGroups(
   r: Rules,
   goal: Objective,
   skipMet?: boolean[],
+  ilvl = 100,
 ): TargetSummary {
   const targetMods = new Set<string>();
   const targetSides = new Set<Side>();
@@ -296,6 +335,11 @@ function summarizeGoalGroups(
         hasTotals = true;
         if (RES_TOTAL_TO_GROUP[c.field])
           wantedResGroups.add(RES_TOTAL_TO_GROUP[c.field]);
+        const contrib = contributingModsForTotal(r, c.field, ilvl);
+        for (const id of contrib.modIds) targetMods.add(id);
+        for (const s of contrib.sides) targetSides.add(s);
+        if (contrib.minLevel > 0 && contrib.minLevel < targetMinLevel)
+          targetMinLevel = contrib.minLevel;
         continue;
       }
       if (c.fractured) needsFracture = true;
@@ -539,12 +583,12 @@ function candidateActionsFor(
       });
       continue;
     }
-    // For essences/alloys/liquids, only consider those relevant to the goal (or any if totals used).
+    // For essences/alloys/liquids, only consider those contributing to the goal (including totals via contributingModsForTotal).
     const guarantee = r.guaranteed.get(id);
     if (guarantee) {
       const relevant =
-        targets.hasTotals ||
-        guarantee.mods.some((modId) => targets.targetMods.has(modId));
+        guarantee.mods.some((modId) => targets.targetMods.has(modId)) ||
+        (targets.hasTotals && targets.targetMods.size === 0);
       if (!relevant) continue;
     }
     const omenSets =
@@ -655,7 +699,7 @@ function choosePolicyAction(
   if (!progress || progress.met) return null;
 
   // Dynamically compute targets ONLY from currently UNMET required groups!
-  const unmet = summarizeGoalGroups(r, goal, progress.metGroups);
+  const unmet = summarizeGoalGroups(r, goal, progress.metGroups, item.ilvl ?? 100);
   const leagueMode = includeLegacy ? "standard" : "league";
   const hasProtected = progress.protectedMetGroups.some(Boolean);
 
@@ -753,7 +797,7 @@ function choosePolicyAction(
     if (dirAnnul) return dirAnnul;
   }
 
-  // 2. Deterministic/safe Flux resistance conversion before destroying affixes!
+  // 2. Deterministic/safe Flux resistance conversion ONLY when it actually increases goal hits!
   if (
     (item.rarity === "Magic" || item.rarity === "Rare") &&
     unmet.wantedResGroups.size > 0
@@ -768,7 +812,30 @@ function choosePolicyAction(
       const fluxId = fluxByGroup[grp];
       if (!fluxId) continue;
       const pick = tryPick(fluxId);
-      if (pick) return pick;
+      if (!pick) continue;
+      const simRes = action(r, item, { id: fluxId, omens: [], leagueMode });
+      let improves = false;
+      if (simRes.status === "applied") {
+        const pAfter = goalProgress(r, fillRolls(r, simRes.item).item, goal);
+        improves = !!pAfter && (pAfter.met || pAfter.hits > progress.hits);
+      } else if (simRes.status === "ready") {
+        improves = simRes.options.some((opt) => {
+          const appliedOpt = action(r, item, {
+            id: fluxId,
+            outcomes: [opt],
+            leagueMode,
+          });
+          if (appliedOpt.status !== "applied") return false;
+          const pAfter = goalProgress(
+            r,
+            fillRolls(r, appliedOpt.item).item,
+            goal,
+          );
+          return !!pAfter && (pAfter.met || pAfter.hits > progress.hits);
+        });
+      }
+      if (improves && actionCost(r, sheet, pick.consumables).complete)
+        return pick;
     }
   }
 
@@ -827,10 +894,12 @@ function choosePolicyAction(
     for (const [id, rule] of r.guaranteed) {
       if (
         rule.upgrade &&
-        (unmet.hasTotals || rule.mods.some((m) => unmet.targetMods.has(m)))
+        (rule.mods.some((m) => unmet.targetMods.has(m)) ||
+          (unmet.hasTotals && unmet.targetMods.size === 0))
       ) {
         const picked = tryPick(id);
-        if (picked) return picked;
+        if (picked && actionCost(r, sheet, picked.consumables).complete)
+          return picked;
       }
     }
     if (wantOnlyPrefix && includeLegacy) {
@@ -848,17 +917,25 @@ function choosePolicyAction(
     return tryPick(currency("CurrencyUpgradeMagicToRare"));
   }
 
-  // Pick best Exalt tier (prefer Perfect/Greater when target min level justifies it & priced reasonably, else base).
+  // Pick best Exalt tier comparing priced efficiency instead of always base Exalt!
   const pickExalt = (omens: string[] = []): CandidateAction | null => {
-    const tiers = [currency("CurrencyAddModToRare")];
-    if (unmet.targetMinLevel >= 50 && (item.ilvl ?? 0) >= 50)
-      tiers.unshift(currency("CurrencyAddModToRare3"));
-    if (unmet.targetMinLevel >= 35 && (item.ilvl ?? 0) >= 35)
-      tiers.splice(1, 0, currency("CurrencyAddModToRare2"));
-    // Prefer standard Exalt unless only higher tier is allowed or cheaper
-    return tryPick(currency("CurrencyAddModToRare"), omens) ??
-      tiers.map((t) => tryPick(t, omens)).find(Boolean) ??
-      null;
+    const candidates: Array<{ cand: CandidateAction; score: number }> = [];
+    const tiers: Array<[string, number, number]> = [
+      [currency("CurrencyAddModToRare"), 0, 1],
+      [currency("CurrencyAddModToRare2"), 35, 2.0],
+      [currency("CurrencyAddModToRare3"), 50, 3.3],
+    ];
+    for (const [id, minFloor, boost] of tiers) {
+      if ((item.ilvl ?? 0) < minFloor) continue;
+      if (minFloor > 0 && unmet.targetMinLevel < minFloor) continue;
+      const cand = tryPick(id, omens);
+      if (!cand) continue;
+      const c = actionCost(r, sheet, cand.consumables);
+      const effCost = c.complete ? Math.max(0.05, c.knownCost) / boost : 1e9;
+      candidates.push({ cand, score: effCost });
+    }
+    candidates.sort((a, b) => a.score - b.score);
+    return candidates[0]?.cand ?? null;
   };
 
   // 7. Rare item logic.
@@ -887,13 +964,17 @@ function choosePolicyAction(
     let bestEss: { pick: CandidateAction; cost: number } | undefined;
     for (const [id, rule] of r.guaranteed) {
       if (rule.upgrade) continue;
-      if (!unmet.hasTotals && !rule.mods.some((m) => unmet.targetMods.has(m)))
+      if (
+        !rule.mods.some((m) => unmet.targetMods.has(m)) &&
+        !(unmet.hasTotals && unmet.targetMods.size === 0)
+      )
         continue;
       const pick = tryPick(id);
       if (pick) {
         const c = actionCost(r, sheet, pick.consumables);
-        const cost = c.complete ? c.knownCost : 1e9;
-        if (!bestEss || cost < bestEss.cost) bestEss = { pick, cost };
+        if (!c.complete) continue;
+        if (!bestEss || c.knownCost < bestEss.cost)
+          bestEss = { pick, cost: c.knownCost };
       }
     }
     if (bestEss) return bestEss.pick;
@@ -940,6 +1021,25 @@ function choosePolicyAction(
   }
 
   if (style === "chaos_cycle" || style === "exalt_fill") {
+    const removable = item.affixes.filter((a) => !a.fractured);
+    if (removable.length >= 2) {
+      const minLvl = Math.min(
+        ...removable.map((a) => r.mods[a.modId]?.required_level ?? 999),
+      );
+      const lowest = removable.filter(
+        (a) => (r.mods[a.modId]?.required_level ?? 999) === minLvl,
+      );
+      if (
+        lowest.length > 0 &&
+        lowest.every((a) => !unmet.targetMods.has(a.modId))
+      ) {
+        const whit = tryPick(currency("CurrencyRerollRare"), [
+          currency("OmenOnChaosLowestLevelMod"),
+        ]);
+        if (whit && actionCost(r, sheet, whit.consumables).complete)
+          return whit;
+      }
+    }
     if (wantOnlyPrefix) {
       const c = tryPick(currency("CurrencyRerollRare"), [
         currency("OmenOnChaosPrefix"),
@@ -1168,6 +1268,7 @@ type SimulationOutcome = {
   successes: number;
   attemptSuccess: number;
   horizonSuccess: number;
+  conditionalSuccess: number;
   ci: ConfidenceInterval;
   unfinishedBounds?: UnfinishedBounds;
   attemptCost: number;
@@ -1214,6 +1315,10 @@ function simulatePolicy(
   let limitReached = false;
 
   const buckets = new Map<string, BranchBucket>();
+  const stepCtx = {
+    allowIntervalWeights: limits.allowIntervalWeights,
+    missingWeightMods: new Set<string>(),
+  };
   const recordBucket = (
     info: { key: string; label: string; riskNote?: string },
     weight: number,
@@ -1297,6 +1402,7 @@ function simulatePolicy(
           leagueMode,
         },
         rng,
+        stepCtx,
       );
       // P0-5: Never charge cost or mark a normal loss when sampleAction hits an unknown/gap!
       if ("reason" in leaf) {
@@ -1384,6 +1490,7 @@ function simulatePolicy(
     },
     128,
     shouldCancel,
+    stepCtx,
   );
   const useExactFirst =
     Array.isArray(firstLeaves) &&
@@ -1633,8 +1740,12 @@ function simulatePolicy(
     const unknownRuns = Math.round(wUnknown * runs);
     const successes = Math.round(wSuccess * runs);
     const started = Math.max(1, completed + unfinished + unknownRuns);
-    const attemptSuccess = wCompleted > 0 ? Math.min(1, Math.max(0, wSuccess / wCompleted)) : 0;
-    const horizonSuccess = totalW > 0 ? Math.min(1, Math.max(0, wSuccess / totalW)) : 0;
+    const conditionalSuccess =
+      wCompleted > 0 ? Math.min(1, Math.max(0, wSuccess / wCompleted)) : 0;
+    const horizonSuccess =
+      totalW > 0 ? Math.min(1, Math.max(0, wSuccess / totalW)) : 0;
+    // Survivorship-bias fix: primary attemptSuccess is horizonSuccess over ALL started runs!
+    const attemptSuccess = horizonSuccess;
     const uCount = unfinished + unknownRuns;
     return {
       runs: started,
@@ -1644,7 +1755,8 @@ function simulatePolicy(
       successes,
       attemptSuccess,
       horizonSuccess,
-      ci: wilsonInterval(successes, completed),
+      conditionalSuccess,
+      ci: wilsonInterval(successes, started),
       unfinishedBounds:
         uCount > 0 && totalW > 0
           ? {
@@ -1713,6 +1825,7 @@ function simulatePolicy(
         leagueMode,
       },
       rng,
+      stepCtx,
     );
     if ("reason" in leaf0) {
       unknownRuns++;
@@ -1830,8 +1943,10 @@ function simulatePolicy(
   }
 
   const started = completed + unfinished + unknownRuns;
-  const attemptSuccess = completed > 0 ? successes / completed : 0;
+  const conditionalSuccess = completed > 0 ? successes / completed : 0;
   const horizonSuccess = started > 0 ? successes / started : 0;
+  // Survivorship-bias fix: primary attemptSuccess is horizonSuccess over ALL started runs!
+  const attemptSuccess = horizonSuccess;
   return {
     runs: started,
     completed,
@@ -1840,7 +1955,8 @@ function simulatePolicy(
     successes,
     attemptSuccess,
     horizonSuccess,
-    ci: wilsonInterval(successes, completed),
+    conditionalSuccess,
+    ci: wilsonInterval(successes, started),
     unfinishedBounds: unfinishedBounds(
       successes,
       unfinished + unknownRuns,
@@ -2562,10 +2678,20 @@ export function planCraft(
     }
   }
 
-  // 4. Expand legal first actions respecting excluded consumables, stock caps, and league availability.
+  // 4. Deterministic auxiliary shortcuts (Influence Rune, Quality, Catalyst, Socket + Rune for `total` goals)
+  // and structured zero-guessed-weight Desecration guidance.
   const excluded = new Set(limits.excludedConsumables);
   const startProg = goalProgress(r, item, goal)!;
-  const targets = summarizeGoalGroups(r, goal, startProg.metGroups);
+  const targets = summarizeGoalGroups(r, goal, startProg.metGroups, item.ilvl ?? 100);
+  const desecrationGuide = buildDesecrationGuidance(r, item, goal, targets, sheet);
+  const auxiliaryPlans = findAuxiliaryShortcuts(
+    r,
+    item,
+    goal,
+    sheet,
+    limits,
+    excluded,
+  );
   const { modelled, unmodelled } = candidateActionsFor(
     r,
     item,
@@ -2575,7 +2701,184 @@ export function planCraft(
     limits.includeLegacyConsumables,
   );
 
-  if (!modelled.length) {
+  // 4b. Fast Exact SSP MDP Solver for mod / open_slot / single-res goals!
+  // Solves multi-step crafts (even 0.01% 4-mod goals) analytically without Monte Carlo noise or survivorship bias.
+  if (canCompileMdp(r, goal) && !item.hidden && !item.forgemarks?.length) {
+    const mdpRes = solveCraftMdp(
+      r,
+      item,
+      goal,
+      sheet,
+      {
+        excludedConsumables: limits.excludedConsumables,
+        consumableCaps: limits.consumableCaps,
+        allowRestart: limits.allowRestart,
+        includeLegacyConsumables: limits.includeLegacyConsumables,
+        allowIntervalWeights: limits.allowIntervalWeights,
+        budget: limits.budget,
+        maxDepth: limits.maxDepth,
+        maxNodes: limits.maxNodes,
+        timeoutMs: limits.timeoutMs,
+      },
+      isRedundantOmen,
+      actionLabel,
+      describeEffect,
+      hooks.shouldCancel,
+    );
+    if (mdpRes && mdpRes.plans.length > 0) {
+      const baseInfo = baseReplacementCost(r, sheet);
+      const missSalvage = sheet.missSalvage ?? 0;
+      const modeNames: Record<"economical" | "max_chance" | "safe", string> = {
+        economical: "оптимальный маршрут по цене (MDP)",
+        max_chance: "максимальный шанс (MDP)",
+        safe: "безопасный маршрут (MDP)",
+      };
+      const mdpCraftPlans: CraftPlan[] = [
+        ...auxiliaryPlans,
+        ...mdpRes.plans.map((mp): CraftPlan => {
+          const stepName = mp.firstAction.victimModId
+            ? `${actionLabel(r, mp.firstAction.id, mp.firstAction.omens)} → заменить «${plainText(r.mods[mp.firstAction.victimModId]?.name || mp.firstAction.victimModId)}»`
+            : actionLabel(r, mp.firstAction.id, mp.firstAction.omens);
+          const limitations: string[] = [];
+          if (!mp.completePricing) {
+            limitations.push(
+              "Неполные цены: отсутствуют котировки для " +
+                mp.missingItems.join(", ") +
+                ".",
+            );
+          }
+          if (!limits.allowRestart && mp.attemptSuccess < 1 - 1e-9) {
+            limitations.push(
+              "Перезапуск отключён: при шансе < 100% цена до гарантированного успеха не выводится — показана стоимость одной попытки.",
+            );
+          }
+          if (mp.estimatedWeights && mp.missingWeightMods.length > 0) {
+            limitations.push(
+              `Интервальная оценка весов: в снимке PoE2DB отсутствуют веса для ${mp.missingWeightMods.length} модов (${mp.missingWeightMods.slice(0, 3).join(", ")}${mp.missingWeightMods.length > 3 ? " и др." : ""}).`,
+            );
+          }
+          const ci: ConfidenceInterval = mp.weightBounds
+            ? {
+                low: Math.min(mp.attemptSuccess, mp.weightBounds.low),
+                high: Math.max(mp.attemptSuccess, mp.weightBounds.high),
+                center: mp.attemptSuccess,
+              }
+            : {
+                low: mp.attemptSuccess,
+                high: mp.attemptSuccess,
+                center: mp.attemptSuccess,
+              };
+          const restartNeeded = mp.attemptSuccess < 1 - 1e-9 && limits.allowRestart;
+          return {
+            id: mp.id,
+            name: `${stepName} → ${modeNames[mp.mode]}`,
+            description:
+              mp.mode === "economical"
+                ? "Точная многошаговая политика (SSP MDP), минимизирующая ожидаемую стоимость достижения цели с учётом перезапусков."
+                : mp.mode === "max_chance"
+                  ? "Точная многошаговая политика (DP), максимизирующая шанс достижения цели за одну попытку."
+                  : "Безопасная политика без риска потери выполненных условий и без тупиков на продолжении.",
+            version: ODDS_ENGINE_VERSION,
+            catalogPatch: r.c.data.manifest.patch,
+            nextStep: {
+              kind: "action",
+              actionId: mp.firstAction.id,
+              name: stepName,
+              omens: mp.firstAction.omens,
+              omenNames: mp.firstAction.omens.map(
+                (o) => r.c.data.base_items[o]?.name ?? o,
+              ),
+              outcomes: mp.firstAction.victimModId
+                ? [mp.firstAction.victimModId]
+                : undefined,
+              consumables: mp.firstAction.consumables,
+              expectedEffect: describeEffect(
+                r,
+                mp.firstAction.id,
+                mp.firstAction.omens,
+              ),
+              stepCost: mp.firstAction.cost,
+              stepChance: mp.firstAction.stepChance,
+              stepProgress: mp.firstAction.stepProgress,
+              risk: mp.firstAction.stepRisk,
+              source: mp.estimatedWeights
+                ? "interval_weights"
+                : mp.firstAction.stepSource,
+              victims: mp.firstAction.victims,
+            },
+            branches: mp.branches,
+            stepsPreview: mp.timeline,
+            stopCondition:
+              "Остановиться сразу после выполнения всех обязательных групп условий (или сменить базу, если стоимость доработки выше перезапуска).",
+            deviationAdvice:
+              "После применения валюты обновите описание вещи (Alt+C). Помощник сверит фактические свойства, предложит подтвердить расход и пересчитает оптимальный шаг.",
+            attemptSuccess: mp.attemptSuccess,
+            horizonSuccess: mp.attemptSuccess,
+            conditionalSuccess: mp.attemptSuccess,
+            ci,
+            weightBounds: mp.weightBounds,
+            missingWeightMods: mp.missingWeightMods.length
+              ? mp.missingWeightMods
+              : undefined,
+            solverKind: "mdp",
+            runs: 1,
+            completed: 1,
+            unfinished: 0,
+            unknownRuns: 0,
+            successes: mp.attemptSuccess,
+            source: mp.estimatedWeights
+              ? "interval_weights"
+              : mp.attemptSuccess >= 1 - 1e-9 && mp.firstAction.stepChance >= 1 - 1e-9
+                ? "guaranteed"
+                : "community_weights",
+            risk: mp.risk,
+            ...(mp.exactFirstStepBrick !== undefined
+              ? { exactFirstStepBrick: mp.exactFirstStepBrick }
+              : {}),
+            wantedRate: 0,
+            unwantedRate: 0,
+            expectedSteps: mp.expectedSteps,
+            cost: {
+              stepCost: mp.firstAction.cost.knownCost,
+              attemptCost: mp.attemptCost,
+              completedAttemptCost: mp.attemptCost,
+              expectedTotalCost: mp.expectedTotalCost,
+              expectedToStop: mp.attemptCost,
+              complete: mp.completePricing,
+              missingItems: mp.missingItems,
+              baseIncluded: restartNeeded && baseInfo.complete,
+              ...(missSalvage > 0 ? { missSalvageIncluded: true } : {}),
+              ...(mp.budget ? { budget: mp.budget } : {}),
+            },
+            restartsAllowed: limits.allowRestart,
+            accuracyLabel: mp.estimatedWeights
+              ? "интервальная оценка"
+              : "точный расчёт",
+            limitations,
+          };
+        }),
+      ];
+
+      return {
+        status: "planned",
+        reason: mdpCraftPlans.some((p) => p.source === "interval_weights")
+          ? "Оптимальные маршруты рассчитаны точным многошаговым солвером (MDP) с интервальной оценкой недостающих весов."
+          : "Оптимальные маршруты рассчитаны точным многошаговым солвером (SSP MDP) без шума симуляции.",
+        plans: mdpCraftPlans,
+        ...(desecrationGuide ? { desecrationGuide } : {}),
+        unmodelledActions: unmodelled,
+        searchStats: {
+          ...statsBase(),
+          exploredStates: mdpRes.exploredStates,
+          timedOut: false,
+          limitReached: false,
+          cancelled: false,
+        },
+      };
+    }
+  }
+
+  if (!modelled.length && !auxiliaryPlans.length) {
     if (item.hidden && !item.hidden.options) {
       return {
         status: "unknown",
@@ -2659,6 +2962,7 @@ export function planCraft(
         budget: Math.min(2000, limits.maxNodes),
         samples: Math.min(200, limits.samples),
         seed: limits.seed + i,
+        allowIntervalWeights: limits.allowIntervalWeights,
         shouldCancel: hooks.shouldCancel,
       },
     );
@@ -2817,7 +3121,11 @@ export function planCraft(
 
   const baseInfo = baseReplacementCost(r, sheet);
   const missSalvage = sheet.missSalvage ?? 0;
-  const plans: CraftPlan[] = [];
+  const plans: CraftPlan[] = [...auxiliaryPlans];
+  const perCandidateNodeBudget = Math.max(
+    350,
+    Math.floor(limits.maxNodes / Math.max(1, limitedShortlist.length)),
+  );
   const totalConfigs = limitedShortlist.length * 2;
   let cfgDone = 0;
 
@@ -2869,6 +3177,7 @@ export function planCraft(
 
       let attemptSuccess: number;
       let horizonSuccess: number;
+      let conditionalSuccess: number;
       let ci: ConfidenceInterval;
       let uBounds: UnfinishedBounds | undefined;
       let runs: number;
@@ -2893,6 +3202,7 @@ export function planCraft(
       if (singleStepOnly && first.stepExact) {
         attemptSuccess = first.stepSuccess;
         horizonSuccess = first.stepSuccess;
+        conditionalSuccess = first.stepSuccess;
         ci = {
           low: attemptSuccess,
           high: attemptSuccess,
@@ -2958,7 +3268,6 @@ export function planCraft(
           });
         }
       } else {
-        const remainingNodes = Math.max(200, limits.maxNodes - exploredStates);
         const verify = simulatePolicy(
           r,
           item,
@@ -2970,13 +3279,16 @@ export function planCraft(
           limits.verifySamples,
           verifySeed + plans.length * 37,
           baseInfo,
-          remainingNodes,
+          perCandidateNodeBudget,
           hooks.shouldCancel,
         );
         exploredStates += verify.exploredStates;
         if (verify.limitReached) limitReached = true;
+        // Never emit a fake "planned" route when 100% of simulation trajectories hit unknown!
+        if (verify.runs > 0 && verify.unknownRuns >= verify.runs) continue;
         attemptSuccess = verify.attemptSuccess;
         horizonSuccess = verify.horizonSuccess;
+        conditionalSuccess = verify.conditionalSuccess;
         ci = verify.ci;
         uBounds = verify.unfinishedBounds;
         runs = verify.runs;
@@ -3093,7 +3405,7 @@ export function planCraft(
       }
       if (unfinished > 0) {
         limitations.push(
-          `Не завершено ${unfinished} из ${runs} прогонов (глубина ${limits.maxDepth}): успех за горизонт ${(horizonSuccess * 100).toFixed(1)}%, среди завершённых ${(attemptSuccess * 100).toFixed(1)}%.`,
+          `Не завершено ${unfinished} из ${runs} прогонов (глубина ${limits.maxDepth}): успех за горизонт ${(horizonSuccess * 100).toFixed(1)}% (условно среди завершённых — ${(conditionalSuccess * 100).toFixed(1)}%).`,
         );
       }
       if (unknownRuns > 0) {
@@ -3108,6 +3420,14 @@ export function planCraft(
       }
 
       const stepName = actionLabel(r, first.cand.id, first.cand.omens);
+      const victims = computeVictimBreakdown(
+        r,
+        item,
+        goal,
+        first.cand.id,
+        first.cand.omens,
+        leagueMode,
+      );
       const nextStep: PlannedStep = {
         kind: "action",
         actionId: first.cand.id,
@@ -3123,6 +3443,7 @@ export function planCraft(
         stepProgress: first.stepProgress,
         risk: first.stepRisk,
         source: first.stepSource,
+        ...(victims.length ? { victims } : {}),
       };
 
       plans.push({
@@ -3139,8 +3460,10 @@ export function planCraft(
           "После применения валюты обновите описание вещи. Помощник сверит фактические свойства, предложит подтвердить расход и пересчитает оставшиеся шаги.",
         attemptSuccess,
         horizonSuccess,
+        conditionalSuccess,
         ci,
         unfinishedBounds: uBounds,
+        solverKind: singleStepOnly && first.stepExact ? "exact_step" : "simulation",
         runs,
         completed,
         unfinished,
@@ -3182,6 +3505,7 @@ export function planCraft(
         ? "Маршруты рассчитаны и проверены на независимой выборке."
         : "Не найдено допустимых маршрутов в заданных ограничениях.",
     plans,
+    ...(desecrationGuide ? { desecrationGuide } : {}),
     unmodelledActions: unmodelled,
     searchStats: {
       ...statsBase(),
@@ -3190,5 +3514,401 @@ export function planCraft(
       limitReached,
       cancelled,
     },
+  };
+}
+
+// ---- Deterministic Auxiliary Shortcuts (Influence Runes, Quality, Catalysts, Augments) ----
+
+function findAuxiliaryShortcuts(
+  r: Rules,
+  item: ItemState,
+  goal: Objective,
+  sheet: PriceSheet,
+  limits: CraftLimits,
+  excluded: Set<string>,
+): CraftPlan[] {
+  if (item.corrupted || item.mirrored || item.sanctified || item.doubleCorrupted)
+    return [];
+  const plans: CraftPlan[] = [];
+  const cap = slotLimits(r, item);
+  const startProg = goalProgress(r, item, goal);
+  if (!startProg || startProg.met) return [];
+
+  const makeAuxPlan = (params: {
+    id: string;
+    actionId: string;
+    name: string;
+    consumables: string[];
+    expectedEffect: string;
+    metImmediately: boolean;
+    timeline: StepTimelineEntry[];
+  }) => {
+    const cost = actionCost(r, sheet, params.consumables);
+    const stepCost = cost.knownCost;
+    plans.push({
+      id: params.id,
+      name: params.name,
+      description: params.metImmediately
+        ? "Детерминированный шаг без риска, сразу закрывающий цель."
+        : "Обязательный подготовительный шаг для открытия нужного пула свойств.",
+      version: ODDS_ENGINE_VERSION,
+      catalogPatch: r.c.data.manifest.patch,
+      nextStep: {
+        kind: "action",
+        actionId: params.actionId,
+        name: params.name,
+        omens: [],
+        omenNames: [],
+        consumables: params.consumables,
+        expectedEffect: params.expectedEffect,
+        stepCost: cost,
+        stepChance: params.metImmediately ? 1 : 0,
+        stepProgress: params.metImmediately ? 1 : 0.25,
+        risk: { loseCondition: 0, loseProtected: 0, brick: 0, total: 0 },
+        source: "guaranteed",
+        isAuxiliary: true,
+      },
+      branches: [
+        {
+          condition: params.metImmediately
+            ? "Гарантированный результат (100%)"
+            : "Пул модификаторов расширен (100%)",
+          probability: 1,
+          nextAction: params.metImmediately
+            ? "Остановиться"
+            : "Пересчитать бросок в расширенном пуле",
+          expectedEffect: params.expectedEffect,
+        },
+      ],
+      stepsPreview: params.timeline,
+      stopCondition: params.metImmediately
+        ? "Остановиться сразу после применения — цель выполнена без риска."
+        : "После вставки руны влияния пересчитать план для броска нужного свойства.",
+      deviationAdvice:
+        "После применения обновите предмет для фиксации расхода и нового состояния.",
+      attemptSuccess: params.metImmediately ? 1 : 0.01,
+      horizonSuccess: params.metImmediately ? 1 : 0.01,
+      conditionalSuccess: params.metImmediately ? 1 : 0.01,
+      ci: params.metImmediately
+        ? { low: 1, high: 1, center: 1 }
+        : { low: 0, high: 1, center: 0.01 },
+      solverKind: "auxiliary",
+      runs: 1,
+      completed: 1,
+      unfinished: 0,
+      unknownRuns: 0,
+      successes: params.metImmediately ? 1 : 0,
+      source: "guaranteed",
+      risk: { loseCondition: 0, loseProtected: 0, brick: 0, total: 0 },
+      wantedRate: 0,
+      unwantedRate: 0,
+      expectedSteps: params.timeline.length,
+      cost: {
+        stepCost,
+        attemptCost: stepCost,
+        completedAttemptCost: stepCost,
+        expectedTotalCost: params.metImmediately ? stepCost : null,
+        expectedToStop: stepCost,
+        complete: cost.complete,
+        missingItems: cost.missingItems,
+        baseIncluded: false,
+      },
+      restartsAllowed: limits.allowRestart,
+      accuracyLabel: "точный расчёт",
+      limitations: cost.complete
+        ? []
+        : ["Неполные цены: " + cost.missingItems.join(", ") + "."],
+    });
+  };
+
+  // 1. Required Influence Rune preparation (e.g. Uhtred/Kolr/Vorana/Thrud/Medved/Katla).
+  const activeInf = activeInfluenceTags(item);
+  for (const g of goal) {
+    if (g.priority !== "required") continue;
+    for (const c of g.choices) {
+      if (c.kind !== "mod" || c.via) continue;
+      const infTag = influenceTagForMod(r, c.modId);
+      if (!infTag || activeInf.includes(infTag)) continue;
+      const runeId = influenceMechanicToRune[infTag];
+      if (!runeId || excluded.has(runeId)) continue;
+      const runeName = r.c.data.base_items[runeId]?.name ?? runeId;
+      if (item.sockets === 0 && cap.sockets > 0) {
+        const artId = currency("CurrencyAddEquipmentSocket");
+        if (!excluded.has(artId)) {
+          makeAuxPlan({
+            id: `aux::artificer+${runeId}`,
+            actionId: artId,
+            name: `Artificer's Orb → ${runeName}`,
+            consumables: [artId, runeId],
+            expectedEffect: `Пробить гнездо и установить привязанную руну влияния ${runeName} для открытия пула ${infTag}.`,
+            metImmediately: false,
+            timeline: [
+              {
+                step: "Artificer's Orb",
+                detail: "Добавить гнездо для вставки руны влияния.",
+              },
+              {
+                step: runeName,
+                detail: `Открыть пул влияния ${infTag} (внимание: руна Socket-Bound).`,
+              },
+            ],
+          });
+        }
+      } else if (
+        item.augments.length < item.sockets ||
+        item.augments.some((a) => !isSocketBound(r, a))
+      ) {
+        makeAuxPlan({
+          id: `aux::${runeId}`,
+          actionId: runeId,
+          name: `Установить руну влияния: ${runeName}`,
+          consumables: [runeId],
+          expectedEffect: `Открыть пул влияния ${infTag} перед бросками сфер (руна привязывается к гнезду).`,
+          metImmediately: false,
+          timeline: [
+            {
+              step: runeName,
+              detail: `Открыть пул ${infTag} на предмете.`,
+            },
+          ],
+        });
+      }
+    }
+  }
+
+  // Only check Quality / Catalyst / Rune direct-win shortcuts when goal involves `total` thresholds!
+  const hasTotalGoal = goal.some(
+    (g) => g.priority === "required" && g.choices.some((c) => c.kind === "total"),
+  );
+  if (!hasTotalGoal) return plans;
+
+  // 2. Quality currency up to standard cap (20%) directly closing a total goal (e.g., pDPS / Armour / ES / Evasion).
+  if (item.quality < cap.quality) {
+    const qualId = r.martial
+      ? currency("CurrencyWeaponQuality")
+      : r.armour
+        ? currency("CurrencyArmourQuality")
+        : r.caster
+          ? currency("CurrencyMagicQuality")
+          : ["LifeFlask", "ManaFlask"].includes(r.cls)
+            ? currency("CurrencyFlaskQuality")
+            : undefined;
+    if (qualId && !excluded.has(qualId)) {
+      const upgraded = { ...item, quality: cap.quality };
+      const pAfter = goalProgress(r, upgraded, goal);
+      if (pAfter?.met) {
+        const qName = r.c.data.base_items[qualId]?.name ?? qualId;
+        makeAuxPlan({
+          id: `aux::quality::${qualId}`,
+          actionId: qualId,
+          name: `${qName} (до ${cap.quality}% качества)`,
+          consumables: [qualId],
+          expectedEffect: `Повышение качества до ${cap.quality}% сразу закрывает все обязательные итоговые показатели без риска изменения модов.`,
+          metImmediately: true,
+          timeline: [
+            {
+              step: `${qName} до ${cap.quality}%`,
+              detail: "Детерминированное усиление базовых характеристик.",
+              chance: 1,
+            },
+          ],
+        });
+      }
+    }
+  }
+
+  // 3. Matching Catalyst up to 20% on jewellery / dualQuality directly closing a total goal!
+  if (r.canCatalyst || r.jewel) {
+    const wantKind = r.jewel ? "jewel_catalyst" : "catalyst";
+    const catIds = Object.keys(r.c.consumables).filter(
+      (id) => r.c.consumables[id] === wantKind && !excluded.has(id),
+    );
+    for (const catId of catIds) {
+      const test: ItemState = r.dualQuality
+        ? { ...item, catalyst: catId, catalystQuality: cap.quality }
+        : { ...item, catalyst: catId, quality: cap.quality };
+      const pAfter = goalProgress(r, test, goal);
+      if (pAfter?.met) {
+        const cName = r.c.data.base_items[catId]?.name ?? catId;
+        makeAuxPlan({
+          id: `aux::catalyst::${catId}`,
+          actionId: catId,
+          name: `${cName} (до ${cap.quality}%)`,
+          consumables: [catId],
+          expectedEffect: `Качество ${cName} усиливает существующие аффиксы и сразу закрывает цель без риска.`,
+          metImmediately: true,
+          timeline: [
+            {
+              step: `${cName} до ${cap.quality}%`,
+              detail: "Усиление теговых модификаторов до выполнения порога.",
+              chance: 1,
+            },
+          ],
+        });
+        break;
+      }
+    }
+  }
+
+  // 4. Non-socket-bound Augment / Rune into open socket (or Artificer's Orb + Rune) directly closing a total goal!
+  if (cap.sockets > 0) {
+    const needsSocket = item.augments.length >= item.sockets;
+    const canAddSocket = needsSocket && item.sockets < cap.sockets;
+    if (!needsSocket || canAddSocket) {
+      let bestRune: { id: string; name: string; cost: number; consumables: string[] } | undefined;
+      for (const augId of r.augments) {
+        if (excluded.has(augId) || isSocketBound(r, augId)) continue;
+        // Skip Ancient Augments (character-wide limit) in quick deterministic suggestions.
+        if (r.c.data.augments[augId]?.limit?.includes("Ancient")) continue;
+        const test: ItemState = {
+          ...item,
+          sockets: canAddSocket ? item.sockets + 1 : item.sockets,
+          augments: [...item.augments, augId],
+        };
+        const pAfter = goalProgress(r, test, goal);
+        if (!pAfter?.met) continue;
+        const consumables = canAddSocket
+          ? [currency("CurrencyAddEquipmentSocket"), augId]
+          : [augId];
+        if (consumables.some((id) => excluded.has(id))) continue;
+        const cost = actionCost(r, sheet, consumables);
+        const cVal = cost.complete ? cost.knownCost : 1e9;
+        if (!bestRune || cVal < bestRune.cost) {
+          bestRune = {
+            id: augId,
+            name: r.c.data.base_items[augId]?.name ?? augId,
+            cost: cVal,
+            consumables,
+          };
+        }
+      }
+      if (bestRune) {
+        const label = canAddSocket
+          ? `Artificer's Orb + ${bestRune.name}`
+          : `Вставить ${bestRune.name}`;
+        makeAuxPlan({
+          id: `aux::rune::${bestRune.id}`,
+          actionId: bestRune.consumables[0],
+          name: label,
+          consumables: bestRune.consumables,
+          expectedEffect: `Установка вставки ${bestRune.name} сразу закрывает итоговый показатель без риска переброса аффиксов.`,
+          metImmediately: true,
+          timeline: canAddSocket
+            ? [
+                { step: "Artificer's Orb", detail: "Открыть гнездо." },
+                { step: bestRune.name, detail: "Закрыть итоговый порог вставкой.", chance: 1 },
+              ]
+            : [{ step: bestRune.name, detail: "Закрыть итоговый порог вставкой.", chance: 1 }],
+        });
+      }
+    }
+  }
+
+  return plans;
+}
+
+// ---- Structured Zero-Guessed-Weight Desecration Guidance ----
+
+function buildDesecrationGuidance(
+  r: Rules,
+  item: ItemState,
+  goal: Objective,
+  targets: TargetSummary,
+  sheet: PriceSheet,
+): DesecrationGuidance | undefined {
+  if (
+    item.rarity !== "Rare" ||
+    item.corrupted ||
+    item.mirrored ||
+    item.sanctified ||
+    item.hidden ||
+    !r.b.mechanisms?.desecrated ||
+    !r.bone ||
+    item.affixes.some((a) => a.desecrated || r.desecrated.has(a.modId))
+  ) {
+    return undefined;
+  }
+  const ilvl = item.ilvl ?? 0;
+  const boneId =
+    targets.targetMinLevel >= 40 && ilvl >= 40
+      ? currency("AbyssalBenchTicket" + r.bone + "High")
+      : ilvl <= 64 && r.bone !== "Jewel"
+        ? currency("AbyssalBenchTicket" + r.bone + "Low")
+        : currency("AbyssalBenchTicket" + r.bone);
+  if (!r.c.data.base_items[boneId]) return undefined;
+  const boneName = r.c.data.base_items[boneId].name;
+
+  const free = remainingSlots(r, item);
+  const wantSide: Side | undefined =
+    targets.targetSides.size === 1 ? [...targets.targetSides][0] : undefined;
+
+  let directionOmen: DesecrationGuidance["directionOmen"];
+  if (wantSide) {
+    const omenId =
+      wantSide === "prefix"
+        ? currency("OmenOnAbyssAddPrefixes")
+        : currency("OmenOnAbyssAddSuffixes");
+    const omenName = r.c.data.base_items[omenId]?.name ?? omenId;
+    const otherOpen = wantSide === "prefix" ? free.suffix > 0 : free.prefix > 0;
+    const targetOpen = wantSide === "prefix" ? free.prefix > 0 : free.suffix > 0;
+    directionOmen = {
+      id: omenId,
+      name: omenName,
+      needed: targetOpen && otherOpen,
+      reason: !targetOpen
+        ? `Сторона ${wantSide === "prefix" ? "префиксов" : "суффиксов"} заполнена — сначала безопасно освободите слот.`
+        : otherOpen
+          ? "Обе стороны открыты — активируйте омен до кости, чтобы гарантировать нужную сторону."
+          : "Противоположная сторона уже заполнена — омен направления не нужен (экономия).",
+    };
+  }
+
+  // Check if any required target mod belongs to a specific Lich faction (Ulaman / Amanamu / Kurgal).
+  let lichOmen: DesecrationGuidance["lichOmen"];
+  if (["Weapon", "Jewellery"].includes(r.bone)) {
+    const lichMap: Array<[string, string, string]> = [
+      ["ulaman_mod", currency("OmenOnAbyssGuarenteeLichTypeMod1"), "Ulaman"],
+      ["amanamu_mod", currency("OmenOnAbyssGuarenteeLichTypeMod2"), "Amanamu"],
+      ["kurgal_mod", currency("OmenOnAbyssGuarenteeLichTypeMod3"), "Kurgal"],
+    ];
+    for (const modId of targets.targetMods) {
+      if (!r.desecrated.has(modId)) continue;
+      const m = r.mods[modId];
+      for (const [tag, omenId, faction] of lichMap) {
+        if (m?.spawn_weights.some((w) => w.tag === tag && w.weight > 0)) {
+          lichOmen = {
+            id: omenId,
+            name: r.c.data.base_items[omenId]?.name ?? omenId,
+            faction,
+          };
+          break;
+        }
+      }
+      if (lichOmen) break;
+    }
+  }
+
+  const lightCost = actionCost(r, sheet, [
+    currency("CurrencyRemoveMod"),
+    currency("OmenOnAnnulRemoveAbyssMod"),
+  ]);
+  const fullWarning =
+    free.prefix + free.suffix === 0
+      ? "Все 6 слотов заняты: кость случайно удалит один из текущих незакреплённых модов!"
+      : undefined;
+
+  return {
+    boneId,
+    boneName,
+    targetSide: wantSide,
+    directionOmen,
+    lichOmen,
+    echoesNote:
+      "Включите Omen of Abyssal Echoes до раскрытия у Well of Souls ради одного переброса тройки. После показа 3 вариантов введите их в помощник для точного выбора.",
+    removalCost: {
+      label: "Omen of Light + Orb of Annulment",
+      cost: lightCost,
+    },
+    ...(fullWarning ? { warning: fullWarning } : {}),
   };
 }

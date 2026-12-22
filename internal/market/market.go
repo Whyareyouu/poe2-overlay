@@ -195,6 +195,7 @@ func (s *Store) fetch(ctx context.Context, selected string) (*Book, error) {
 		cat   string
 	}
 	uniqueBase := map[string]uniquePick{}
+	currencyQty := map[string]float64{}
 	isPlainBase := func(base string) bool {
 		return !strings.HasPrefix(base, "Runemastered ") && !strings.HasPrefix(base, "Runeforged ")
 	}
@@ -262,20 +263,28 @@ func (s *Store) fetch(ctx context.Context, selected string) (*Book, error) {
 						}
 						continue
 					}
+					qty := 0.0
+					if item.CurrentQuantity != nil {
+						qty = *item.CurrentQuantity
+					}
 					for _, n := range []string{item.Text, item.Name} {
-						if n == "" || ambiguous[n] {
+						if n == "" {
 							continue
 						}
-						if old, ok := b.Prices[n]; ok && old != *item.CurrentPrice {
+						if _, ok := b.Prices[n]; ok {
 							if n == "Exalted Orb" || n == "Chaos Orb" || n == "Divine Orb" {
 								continue
 							}
-							delete(b.Prices, n)
-							delete(b.UniqueCategories, n)
-							ambiguous[n] = true
+							// Keep the more liquid listing when a currency appears across categories
+							// instead of dropping the quote completely.
+							if prevQty, hasQty := currencyQty[n]; !hasQty || qty > prevQty {
+								b.Prices[n] = *item.CurrentPrice
+								currencyQty[n] = qty
+							}
 							continue
 						}
 						b.Prices[n] = *item.CurrentPrice
+						currencyQty[n] = qty
 					}
 				}
 				if i >= page.Pages {

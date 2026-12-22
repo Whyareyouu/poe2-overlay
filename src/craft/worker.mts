@@ -1,42 +1,118 @@
 import { join } from "node:path";
+import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import { loadCatalog } from "./store.mts";
 import { createBuilder } from "./builder.mts";
 
-let run: ReturnType<typeof createBuilder> | undefined;
-const cancelled = new Set<number>();
+// Self-spawning worker_threads architecture:
+// - UtilityProcess main thread handles fast requests (catalog, inspect, import, diff-propose, simulate-step)
+//   AND immediately flips a SharedArrayBuffer Int32 cancel flag on `{ cancel: jobId }`.
+// - Dedicated compute Worker thread runs heavy `plan` / `odds` jobs and checks
+//   `Atomics.load(cancelView, 0) === id` in nanoseconds — unblocking cancellation and UI interactivity!
 
-process.parentPort.on("message", ({ data }) => {
-  if (data && typeof data.cancel === "number") {
-    cancelled.add(data.cancel);
-    return;
-  }
-  const { id, request } = data;
-  if (cancelled.has(id)) {
-    cancelled.delete(id);
-    process.parentPort.postMessage({ id, error: "Расчёт отменён." });
-    return;
-  }
-  try {
-    run ??= createBuilder(loadCatalog(join(__dirname, "..", "data", "craft")));
-    const result = run(request, {
-      shouldCancel: () => cancelled.has(id),
-      onProgress: (stage, done, total) => {
-        process.parentPort.postMessage({
-          id,
-          progress: { stage, done, total },
-        });
-      },
+const catalogDir = join(__dirname, "..", "data", "craft");
+
+if (!isMainThread && parentPort) {
+  const cancelView = new Int32Array(workerData.cancelBuf as SharedArrayBuffer);
+  let run: ReturnType<typeof createBuilder> | undefined;
+
+  parentPort.on("message", ({ id, request }) => {
+    if (Atomics.load(cancelView, 0) === id) {
+      parentPort!.postMessage({ id, error: "Расчёт отменён." });
+      return;
+    }
+    try {
+      run ??= createBuilder(loadCatalog(catalogDir));
+      const result = run(request, {
+        shouldCancel: () => Atomics.load(cancelView, 0) === id,
+        onProgress: (stage, done, total) => {
+          parentPort!.postMessage({
+            id,
+            progress: { stage, done, total },
+          });
+        },
+      });
+      parentPort!.postMessage({ id, result });
+    } catch (error) {
+      parentPort!.postMessage({
+        id,
+        error:
+          error instanceof Error
+            ? error.message.slice(0, 600)
+            : "Не удалось рассчитать план.",
+      });
+    }
+  });
+} else if (process.parentPort) {
+  let fastRun: ReturnType<typeof createBuilder> | undefined;
+  const cancelBuf = new SharedArrayBuffer(8);
+  const cancelView = new Int32Array(cancelBuf);
+  const cancelled = new Set<number>();
+  let computeWorker: Worker | undefined;
+
+  const ensureComputeWorker = () => {
+    if (computeWorker) return computeWorker;
+    const w = new Worker(__filename, { workerData: { cancelBuf } });
+    w.on("message", (msg) => {
+      if (msg && typeof msg.id === "number" && !msg.progress) {
+        cancelled.delete(msg.id);
+      }
+      process.parentPort.postMessage(msg);
     });
-    cancelled.delete(id);
-    process.parentPort.postMessage({ id, result });
-  } catch (error) {
-    cancelled.delete(id);
-    process.parentPort.postMessage({
-      id,
-      error:
-        error instanceof Error
-          ? error.message.slice(0, 600)
-          : "Не удалось проверить предмет.",
+    w.on("error", (err) => {
+      console.error("craft compute worker error:", err);
+      computeWorker = undefined;
     });
-  }
-});
+    w.on("exit", () => {
+      if (computeWorker === w) computeWorker = undefined;
+    });
+    computeWorker = w;
+    return w;
+  };
+
+  process.parentPort.on("message", ({ data }) => {
+    if (data && typeof data.cancel === "number") {
+      cancelled.add(data.cancel);
+      Atomics.store(cancelView, 0, data.cancel);
+      return;
+    }
+    const { id, request } = data;
+    if (cancelled.has(id)) {
+      cancelled.delete(id);
+      process.parentPort.postMessage({ id, error: "Расчёт отменён." });
+      return;
+    }
+    // Route heavy planning/odds to the non-blocking compute Worker thread!
+    if (request?.kind === "plan" || request?.kind === "odds") {
+      try {
+        ensureComputeWorker().postMessage({ id, request });
+        return;
+      } catch {
+        // Fallback to inline execution if worker_threads fails in a restricted host.
+      }
+    }
+    try {
+      fastRun ??= createBuilder(loadCatalog(catalogDir));
+      const result = fastRun(request, {
+        shouldCancel: () =>
+          cancelled.has(id) || Atomics.load(cancelView, 0) === id,
+        onProgress: (stage, done, total) => {
+          process.parentPort.postMessage({
+            id,
+            progress: { stage, done, total },
+          });
+        },
+      });
+      cancelled.delete(id);
+      process.parentPort.postMessage({ id, result });
+    } catch (error) {
+      cancelled.delete(id);
+      process.parentPort.postMessage({
+        id,
+        error:
+          error instanceof Error
+            ? error.message.slice(0, 600)
+            : "Не удалось проверить предмет.",
+      });
+    }
+  });
+}

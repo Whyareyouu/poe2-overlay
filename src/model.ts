@@ -56,6 +56,7 @@ export type CraftProgress = {
 };
 export type CraftSessionSnapshot = {
   session: import("./craft/session.mts").CraftSessionState;
+  sessions: import("./craft/session.mts").CraftSessionSummary[];
   plan?: import("./craft/planner.mts").PlanResult;
   comparison?: import("./craft/strategies.mts").StrategyComparison;
   expenses: import("./craft/session.mts").ExpenseTotals;
@@ -73,6 +74,7 @@ export type CraftSessionAction =
       patch: Partial<
         Pick<
           import("./craft/session.mts").CraftSessionState,
+          | "title"
           | "item"
           | "goal"
           | "limits"
@@ -101,6 +103,10 @@ export type CraftSessionAction =
       operationId: string;
       confirmed: import("./craft/session.mts").ExpenseLine[];
     }
+  | { kind: "undo-step" }
+  | { kind: "switch-session"; sessionId: string }
+  | { kind: "create-session"; title?: string; baseId?: string }
+  | { kind: "delete-session"; sessionId: string }
   | { kind: "reset"; keepGoal?: boolean; keepHistory?: boolean };
 
 export type Bridge = {
@@ -110,6 +116,8 @@ export type Bridge = {
   craftSession: (action: CraftSessionAction) => Promise<CraftSessionSnapshot>;
   onCraftSession: (fn: (snapshot: CraftSessionSnapshot) => void) => () => void;
   openCraftDashboard: () => void;
+  sendToCraft: (text: string) => void;
+  resizeCraftOverlay: (height: number) => void;
   listen: (fn: (panel: Panel) => void) => void;
   save: (s: Settings, key: string, remove: boolean) => Promise<void>;
   account: (

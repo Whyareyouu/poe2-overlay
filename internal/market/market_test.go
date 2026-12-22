@@ -23,7 +23,7 @@ func TestBook(t *testing.T) {
 		case "/Standard/Items/Categories":
 			fmt.Fprint(w, `{"CurrencyCategories":[{"ApiId":"a"}],"UniqueCategories":[]}`)
 		case "/Temp/Currencies/ByCategory", "/Standard/Currencies/ByCategory":
-			fmt.Fprint(w, `{"Items":[{"Text":"Orb","CurrentPrice":0.5},{"Text":"Missing"}],"Pages":1}`)
+			fmt.Fprint(w, `{"Items":[{"Text":"Orb","CurrentPrice":0.5,"CurrentQuantity":100},{"Text":"Omen","CurrentPrice":12,"CurrentQuantity":5},{"Text":"Omen","CurrentPrice":15,"CurrentQuantity":40},{"Text":"Missing"}],"Pages":1}`)
 		case "/Temp/Uniques/ByCategory":
 			fmt.Fprint(w, `{"Items":[{"Name":"Hat","Text":"Hat Mask","Type":"Mask","CurrentPrice":20,"CurrentQuantity":40},{"Name":"Hat","Text":"Hat Runemastered Mask","Type":"Runemastered Mask","CurrentPrice":180,"CurrentQuantity":3},{"Name":"Ring","Text":"Ring Ruby","Type":"Ruby","CurrentPrice":5,"CurrentQuantity":10},{"Name":"Ring","Text":"Ring Topaz","Type":"Topaz","CurrentPrice":50,"CurrentQuantity":80}],"Pages":1}`)
 		default:
@@ -38,7 +38,7 @@ func TestBook(t *testing.T) {
 	defer s.Close()
 	s.api = server.URL + "/api"
 	b, e := s.Refresh(t.Context(), "")
-	if e != nil || b.Prices["Hat"] != 20 || b.Prices["Hat Runemastered Mask"] != 180 || b.Prices["Ring"] != 50 || b.Prices["Orb"] != .5 || b.League != "Temp" || b.Stale {
+	if e != nil || b.Prices["Hat"] != 20 || b.Prices["Hat Runemastered Mask"] != 180 || b.Prices["Ring"] != 50 || b.Prices["Orb"] != .5 || b.Prices["Omen"] != 15 || b.League != "Temp" || b.Stale {
 		t.Fatal(e, b)
 	}
 	if _, ok := b.Prices["Missing"]; ok {
