@@ -334,7 +334,7 @@
   /* Strategy Cards */
   .wl-strat-grid {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
     gap: 8px;
   }
   .wl-strat {
@@ -606,6 +606,8 @@
   .craft-victims,
   .craft-timeline,
   .craft-branches,
+  .craft-pareto,
+  .craft-tips,
   .craft-sandbox,
   .craft-desecration-guide {
     display: grid;
@@ -614,6 +616,29 @@
     background: #121312;
     border: 1px solid var(--line);
     border-radius: 4px;
+  }
+  .craft-tips {
+    border-color: #6b5531;
+    background: rgba(29, 25, 17, 0.78);
+    gap: 6px;
+  }
+  .craft-tip-line {
+    color: #dad1c0;
+    line-height: 1.42;
+  }
+  .craft-pareto-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding-top: 8px;
+    border-top: 1px solid #2b2720;
+    font-size: 13px;
+  }
+  .craft-pareto-row.current {
+    background: rgba(214, 170, 102, 0.06);
+    border-radius: 3px;
+    padding: 8px 6px 4px;
   }
   .craft-sandbox {
     border-color: #7c6238;

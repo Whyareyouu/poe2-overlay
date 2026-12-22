@@ -477,7 +477,7 @@ export function CraftPlanPanel({
           {comparison && comparison.recommended.length > 0 && (
             <div className="wl-strat-grid" role="tablist" aria-label="Стратегия крафта">
               {(
-                ["balanced", "economical", "max_chance"] as StrategyId[]
+                ["balanced", "economical", "max_chance", "safe"] as StrategyId[]
               ).map((id) => {
                 const p = comparison.byStrategy[id];
                 const active = session.selectedStrategy === id;
@@ -487,6 +487,7 @@ export function CraftPlanPanel({
                     type="button"
                     role="tab"
                     aria-selected={active}
+                    title={strategyMeta[id].criterion}
                     disabled={!p}
                     className={"wl-strat" + (active ? " active" : "")}
                     onClick={() =>
@@ -507,9 +508,11 @@ export function CraftPlanPanel({
                                   p.cost.expectedTotalCost,
                                   priceSheet,
                                 )
-                              : "нет цены"
+                              : id === "safe"
+                                ? `риск ${pct(p.risk.total)}`
+                                : "нет цены"
                           } · ${pct(p.attemptSuccess)}`
-                        : "Нет цены"}
+                        : "Нет маршрута"}
                     </span>
                   </button>
                 );
@@ -655,7 +658,8 @@ export function CraftPlanPanel({
                           <span className="grow">
                             {v.label}{" "}
                             <small className="muted">
-                              ({v.side === "prefix" ? "П" : "С"})
+                              ({v.side === "prefix" ? "П" : "С"}
+                              {v.reqLevel !== undefined ? ` · ур. ${v.reqLevel}` : ""})
                             </small>
                           </span>
                           <span className={badge.cls}>{badge.text}</span>
@@ -745,6 +749,19 @@ export function CraftPlanPanel({
                   <ShieldAlert size={13} /> {lim}
                 </small>
               ))}
+
+              {plan?.craftTips && plan.craftTips.length > 0 && (
+                <div className="craft-tips">
+                  <small className="gold row">
+                    <Sparkles size={13} /> Тактические синергии и оптимизация бюджета
+                  </small>
+                  {plan.craftTips.map((tip, i) => (
+                    <small key={i} className="craft-tip-line">
+                      • {tip}
+                    </small>
+                  ))}
+                </div>
+              )}
             </section>
           ) : (
             !snap.busy && (
@@ -895,6 +912,84 @@ export function CraftPlanPanel({
                   </button>
                 </div>
               )}
+
+              {comparison &&
+                comparison.all.filter((p) => p.pareto).length > 1 && (
+                  <div className="craft-pareto">
+                    <strong>Альтернативные оптимальные шаги (Парето-фронт)</strong>
+                    {(() => {
+                      const uniqueSteps: typeof comparison.all = [];
+                      const seenStepNames = new Set<string>();
+                      for (const p of [
+                        ...comparison.recommended,
+                        ...comparison.all.filter((x) => x.pareto),
+                      ]) {
+                        if (seenStepNames.has(p.nextStep.name)) continue;
+                        seenStepNames.add(p.nextStep.name);
+                        uniqueSteps.push(p);
+                        if (uniqueSteps.length >= 6) break;
+                      }
+                      return uniqueSteps.map((p) => (
+                        <div
+                          key={p.id}
+                          className={
+                            "craft-pareto-row" +
+                            (p.id === activePlan?.id ? " current" : "")
+                          }
+                        >
+                          <div className="grow min-w-0">
+                            <div className="row wrap">
+                              <strong>{p.nextStep.name}</strong>
+                              {p.strategyLabels.map((lbl) => (
+                                <span key={lbl} className="craft-badge">
+                                  {lbl}
+                                </span>
+                              ))}
+                            </div>
+                            <small className="muted">
+                              Шаг: {formatExalted(p.cost.stepCost, priceSheet)} · Итог:{" "}
+                              {p.cost.expectedTotalCost !== null
+                                ? formatExalted(p.cost.expectedTotalCost, priceSheet)
+                                : "—"}{" "}
+                              · Шанс: {pct(p.attemptSuccess)} · Риск:{" "}
+                              {pct(p.risk.total)}
+                            </small>
+                          </div>
+                          {p.strategies[0] &&
+                          p.strategies[0] !== session.selectedStrategy ? (
+                            <button
+                              type="button"
+                              className="btn flat wl-sm-btn"
+                              onClick={() =>
+                                void onDispatch({
+                                  kind: "update",
+                                  patch: { selectedStrategy: p.strategies[0] },
+                                })
+                              }
+                            >
+                              Выбрать
+                            </button>
+                          ) : p.nextStep.actionId && p.id !== activePlan?.id ? (
+                            <button
+                              type="button"
+                              className="btn flat wl-sm-btn"
+                              disabled={sandbox.busy}
+                              onClick={() =>
+                                void runSandbox(
+                                  p.nextStep.actionId!,
+                                  p.nextStep.omens,
+                                  p.nextStep.outcomes ?? [],
+                                )
+                              }
+                            >
+                              Проба
+                            </button>
+                          ) : null}
+                        </div>
+                      ));
+                    })()}
+                  </div>
+                )}
 
               {activePlan?.stepsPreview &&
                 activePlan.stepsPreview.length > 1 && (

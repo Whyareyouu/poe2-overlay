@@ -1149,12 +1149,11 @@ function addRolls(
   return index === outcomes.length ? applied(next) : blocked("Лишний исход.");
 }
 
-export function action(
+export function actionValidated(
   r: Rules,
   item: ItemState,
-  input: z.input<typeof actionRequest>,
+  req: Request,
 ) {
-  const req = actionRequest.parse(input);
   const result = evaluate(r, item, req);
   if (result.status === "applied") {
     const problem = stateIssue(r, result.item);
@@ -1172,6 +1171,15 @@ export function action(
   return { ...result, consumed };
 }
 
+export function action(
+  r: Rules,
+  item: ItemState,
+  input: z.input<typeof actionRequest>,
+) {
+  const req = actionRequest.parse(input);
+  return actionValidated(r, item, req);
+}
+
 // Single omens, pairs, and compatible triples (e.g. direction + Greater + Catalysing Exaltation)
 // that the rules accept for this action on this item. Excludes discontinued/Standard-only omens by default.
 export function omenOptions(
@@ -1181,6 +1189,7 @@ export function omenOptions(
   options: { includeLegacy?: boolean } = {},
 ) {
   const includeLegacy = options.includeLegacy ?? false;
+  const leagueMode = includeLegacy ? "standard" : "league";
   const family = actionFamily(r, id);
   const ids = (Object.hasOwn(triggers, family) ? triggers[family] : [])
     .map((x) => currency("OmenOn" + x))
@@ -1200,10 +1209,12 @@ export function omenOptions(
   }
   return sets.filter((omens) =>
     ["ready", "applied", "terminal"].includes(
-      action(r, item, {
+      actionValidated(r, item, {
         id,
         omens,
-        leagueMode: includeLegacy ? "standard" : "league",
+        outcomes: [],
+        inputs: [],
+        leagueMode,
       }).status,
     ),
   );
@@ -1215,6 +1226,7 @@ export function availableActions(
   options: { includeLegacy?: boolean } = {},
 ) {
   const includeLegacy = options.includeLegacy ?? false;
+  const leagueMode = includeLegacy ? "standard" : "league";
   const ids = [
     ...orbs.keys(),
     ...fluxMap.keys(),
@@ -1233,9 +1245,12 @@ export function availableActions(
     .filter((id) => {
       if (!includeLegacy && consumableAvailability(id).status !== "league")
         return false;
-      const result = action(r, item, {
+      const result = actionValidated(r, item, {
         id,
-        leagueMode: includeLegacy ? "standard" : "league",
+        omens: [],
+        outcomes: [],
+        inputs: [],
+        leagueMode,
       });
       return (
         (result.status === "ready" && result.step !== "inputs") ||

@@ -415,4 +415,46 @@ test("Catalysing Exaltation returns unknown gap (never fake unweighted odds); Fl
       firstOwned: true,
     }),
   ).toBeCloseTo(23, 10);
+
+  // 6. Exact 2-mod Omen of Greater Exaltation + Perfect Exalted Orb odds (no Monte Carlo fallback!).
+  const twoSlotBoots = makeItem("Rawhide Boots", {
+    rarity: "Rare",
+    ilvl: 82,
+    affixes: [
+      { modId: "FireResist6", values: [34] },
+      { modId: "ColdResist6", values: [34] },
+      { modId: "LightningResist6", values: [34] },
+    ],
+  });
+  const twoPreGoal: Objective = [
+    reqGroup([mod("MovementVelocity5")]),
+    reqGroup([mod("IncreasedLife8")]),
+  ];
+  const perfDouble = actionOdds(
+    r,
+    twoSlotBoots,
+    twoPreGoal,
+    {
+      id: currency("CurrencyAddModToRare3"),
+      omens: [currency("OmenOnExaltAddTwoMods")],
+    },
+    { budget: 32, samples: 40, seed: 7 },
+  );
+  const baseDouble = actionOdds(
+    r,
+    twoSlotBoots,
+    twoPreGoal,
+    {
+      id: currency("CurrencyAddModToRare"),
+      omens: [currency("OmenOnExaltAddTwoMods")],
+    },
+    { budget: 32, samples: 40, seed: 7 },
+  );
+  expect(perfDouble.status).toBe("exact");
+  expect(baseDouble.status).toBe("exact");
+  if (perfDouble.status === "exact" && baseDouble.status === "exact") {
+    expect(perfDouble.source).toBe("community_weights");
+    expect(perfDouble.success).toBeGreaterThan(baseDouble.success * 4);
+    expect(perfDouble.risk.total).toBe(0);
+  }
 });

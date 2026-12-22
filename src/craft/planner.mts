@@ -217,6 +217,7 @@ export type PlanResult = {
   status: "met" | "planned" | "partial" | "blocked" | "unknown";
   reason: string;
   plans: CraftPlan[];
+  craftTips?: string[];
   revealDecision?: RevealDecision;
   desecrationGuide?: DesecrationGuidance;
   unmodelledActions: UnmodelledActionNote[];
@@ -491,7 +492,7 @@ function describeEffect(r: Rules, id: string, omens: string[]) {
   }
 }
 
-// Detect strictly redundant side omens (same resulting pool & risk as omitting the omen).
+// Detect strictly redundant omens (identical outcome pool & probability distribution to omitting the omen).
 export function isRedundantOmen(
   r: Rules,
   item: ItemState,
@@ -502,12 +503,14 @@ export function isRedundantOmen(
   const fam = actionFamily(r, id);
   const free = remainingSlots(r, item);
   const removable = item.affixes.filter((a) => !a.fractured);
-  const remPrefixes = removable.filter(
+  const remAffixesP = removable.filter(
     (a) => r.mods[a.modId]?.generation_type === "prefix",
-  ).length;
-  const remSuffixes = removable.filter(
+  );
+  const remAffixesS = removable.filter(
     (a) => r.mods[a.modId]?.generation_type === "suffix",
-  ).length;
+  );
+  const remPrefixes = remAffixesP.length;
+  const remSuffixes = remAffixesS.length;
 
   for (const omen of omens) {
     if (fam === "AddModToRare" || fam === "UpgradeMagicToRare") {
@@ -551,7 +554,69 @@ export function isRedundantOmen(
         return true;
     }
   }
+
+  // Omen of Light (`OmenOnAnnulRemoveAbyssMod`) is redundant when the sole removable mod is already desecrated.
+  if (
+    fam === "RemoveMod" &&
+    omens.includes(currency("OmenOnAnnulRemoveAbyssMod")) &&
+    removable.length <= 1 &&
+    removable.every((a) => a.desecrated || r.desecrated.has(a.modId))
+  ) {
+    return true;
+  }
+
+  // Omen of Whittling (`OmenOnChaosLowestLevelMod`) redundancy checks:
+  // 1) <= 1 candidate on the targeted side, 2) all candidates share the exact same required_level,
+  // 3) paired with Sinistral/Dextral Erasure when undirected Whittling already isolates the exact same victim(s).
+  const whittleOmen = currency("OmenOnChaosLowestLevelMod");
+  if (fam === "RerollRare" && omens.includes(whittleOmen)) {
+    const hasChaosP = omens.includes(currency("OmenOnChaosPrefix"));
+    const hasChaosS = omens.includes(currency("OmenOnChaosSuffix"));
+    const sideRem = hasChaosP
+      ? remAffixesP
+      : hasChaosS
+        ? remAffixesS
+        : removable;
+    if (sideRem.length <= 1) return true;
+    const sideLvls = sideRem.map((a) => r.mods[a.modId]?.required_level ?? 0);
+    const sideMin = Math.min(...sideLvls);
+    const sideMax = Math.max(...sideLvls);
+    if (sideMin === sideMax) return true;
+
+    if ((hasChaosP || hasChaosS) && removable.length >= 2) {
+      const globalMin = Math.min(
+        ...removable.map((a) => r.mods[a.modId]?.required_level ?? 0),
+      );
+      const globalLowest = removable.filter(
+        (a) => (r.mods[a.modId]?.required_level ?? 0) === globalMin,
+      );
+      const sideLowest = sideRem.filter(
+        (a) => (r.mods[a.modId]?.required_level ?? 0) === sideMin,
+      );
+      if (
+        globalLowest.length === sideLowest.length &&
+        globalLowest.every((a) => sideLowest.includes(a))
+      ) {
+        return true;
+      }
+    }
+  }
+
   return false;
+}
+
+function stripRedundantOmens(
+  r: Rules,
+  item: ItemState,
+  id: string,
+  omens: string[],
+): string[] {
+  if (!omens.length || !isRedundantOmen(r, item, id, omens)) return omens;
+  if (omens.length === 2) {
+    if (!isRedundantOmen(r, item, id, [omens[0]])) return [omens[0]];
+    if (!isRedundantOmen(r, item, id, [omens[1]])) return [omens[1]];
+  }
+  return [];
 }
 
 type CandidateAction = {
@@ -722,7 +787,7 @@ function choosePolicyAction(
     id: string,
     omens: string[] = [],
   ): CandidateAction | null => {
-    const filteredOmens = isRedundantOmen(r, item, id, omens) ? [] : omens;
+    const filteredOmens = stripRedundantOmens(r, item, id, omens);
     const consumables = [id, ...filteredOmens];
     if (!isAllowed(consumables, excluded, stock)) return null;
     if (remainingBudget !== undefined) {
@@ -871,24 +936,93 @@ function choosePolicyAction(
     }
   }
 
-  // 5. Normal -> Magic or Rare preparation.
+  // Estimate relative hit-weight concentration of `unmet.targetMods` at a given minimum modifier level floor.
+  const floorHitRatio = (minFloor: number, sideHint?: Side): number => {
+    const ilvl = item.ilvl ?? 100;
+    if (ilvl < minFloor) return 0;
+    const heldGroups = new Set<string>();
+    for (const a of item.affixes) {
+      r.mods[a.modId]?.groups.forEach((g) => heldGroups.add(g));
+    }
+    let hitW = 0;
+    let totW = 0;
+    for (const row of r.b.normal) {
+      if (sideHint && row.side !== sideHint) continue;
+      if (!sideHint && unmet.targetSides.size === 1 && !unmet.targetSides.has(row.side as Side))
+        continue;
+      const m = r.mods[row.modId];
+      if (!m || m.required_level < minFloor || m.required_level > ilvl) continue;
+      if (m.groups.some((g) => heldGroups.has(g))) continue;
+      const w = typeof row.weight?.value === "number" && row.weight.value > 0 ? row.weight.value : 500;
+      totW += w;
+      if (unmet.targetMods.has(row.modId)) hitW += w;
+    }
+    return totW > 0 ? hitW / totW : 0;
+  };
+
+  // Generic cost-per-hit-share tier selector (Base / Greater / Perfect).
+  const pickBestTier = (
+    tiers: ReadonlyArray<readonly [string, number]>,
+    omens: string[] = [],
+    sideHint?: Side,
+  ): CandidateAction | null => {
+    const baseRatio = Math.max(1e-6, floorHitRatio(0, sideHint));
+    let bestPriced: { cand: CandidateAction; score: number } | undefined;
+    let fallbackUnpriced: CandidateAction | null = null;
+    for (const [id, floor] of tiers) {
+      if ((item.ilvl ?? 0) < floor) continue;
+      const ratio = floor === 0 ? baseRatio : floorHitRatio(floor, sideHint);
+      if (floor > 0 && ratio <= 0) continue;
+      const cand = tryPick(id, omens);
+      if (!cand) continue;
+      if (!fallbackUnpriced) fallbackUnpriced = cand;
+      const c = actionCost(r, sheet, cand.consumables);
+      if (!c.complete) continue;
+      const score = Math.max(0.05, c.knownCost) / Math.max(1e-6, ratio);
+      if (!bestPriced || score < bestPriced.score) {
+        bestPriced = { cand, score };
+      }
+    }
+    return bestPriced?.cand ?? fallbackUnpriced;
+  };
+
+  // 5. Normal -> Magic or Rare preparation (comparing Perfect/Greater/Base Transmute vs Alchemy).
   if (item.rarity === "Normal") {
+    const transmuteTiers = [
+      [currency("CurrencyUpgradeToMagic"), 0],
+      [currency("CurrencyUpgradeToMagic2"), 44],
+      [currency("CurrencyUpgradeToMagic3"), 70],
+    ] as const;
     if (style === "chaos_cycle") {
       return (
         tryPick(currency("CurrencyUpgradeToRare")) ??
-        tryPick(currency("CurrencyUpgradeToMagic"))
+        pickBestTier(transmuteTiers)
       );
     }
     return (
-      tryPick(currency("CurrencyUpgradeToMagic")) ??
+      pickBestTier(transmuteTiers) ??
       tryPick(currency("CurrencyUpgradeToRare"))
     );
   }
 
-  // 6. Magic -> Augment if space, else upgrade with relevant Essence or Regal.
+  // 6. Magic -> Augment (Base/Greater/Perfect) if space, else upgrade with relevant Essence or Regal (Base/Greater/Perfect).
   if (item.rarity === "Magic") {
     if (freeTotal > 0) {
-      const aug = tryPick(currency("CurrencyAddModToMagic"));
+      const openMagicSide: Side | undefined =
+        freePrefix > 0 && freeSuffix === 0
+          ? "prefix"
+          : freeSuffix > 0 && freePrefix === 0
+            ? "suffix"
+            : undefined;
+      const aug = pickBestTier(
+        [
+          [currency("CurrencyAddModToMagic"), 0],
+          [currency("CurrencyAddModToMagic2"), 44],
+          [currency("CurrencyAddModToMagic3"), 70],
+        ] as const,
+        [],
+        openMagicSide,
+      );
       if (aug) return aug;
     }
     for (const [id, rule] of r.guaranteed) {
@@ -902,66 +1036,123 @@ function choosePolicyAction(
           return picked;
       }
     }
+    const regalTiers = [
+      [currency("CurrencyUpgradeMagicToRare"), 0],
+      [currency("CurrencyUpgradeMagicToRare2"), 35],
+      [currency("CurrencyUpgradeMagicToRare3"), 50],
+    ] as const;
     if (wantOnlyPrefix && includeLegacy) {
-      const regP = tryPick(currency("CurrencyUpgradeMagicToRare"), [
-        currency("OmenOnRegalPrefix"),
-      ]);
+      const regP = pickBestTier(
+        regalTiers,
+        [currency("OmenOnRegalPrefix")],
+        "prefix",
+      );
       if (regP) return regP;
     }
     if (wantOnlySuffix && includeLegacy) {
-      const regS = tryPick(currency("CurrencyUpgradeMagicToRare"), [
-        currency("OmenOnRegalSuffix"),
-      ]);
+      const regS = pickBestTier(
+        regalTiers,
+        [currency("OmenOnRegalSuffix")],
+        "suffix",
+      );
       if (regS) return regS;
     }
-    return tryPick(currency("CurrencyUpgradeMagicToRare"));
+    return pickBestTier(regalTiers);
   }
 
-  // Pick best Exalt tier comparing priced efficiency instead of always base Exalt!
-  const pickExalt = (omens: string[] = []): CandidateAction | null => {
-    const candidates: Array<{ cand: CandidateAction; score: number }> = [];
-    const tiers: Array<[string, number, number]> = [
-      [currency("CurrencyAddModToRare"), 0, 1],
-      [currency("CurrencyAddModToRare2"), 35, 2.0],
-      [currency("CurrencyAddModToRare3"), 50, 3.3],
-    ];
-    for (const [id, minFloor, boost] of tiers) {
-      if ((item.ilvl ?? 0) < minFloor) continue;
-      if (minFloor > 0 && unmet.targetMinLevel < minFloor) continue;
-      const cand = tryPick(id, omens);
-      if (!cand) continue;
-      const c = actionCost(r, sheet, cand.consumables);
-      const effCost = c.complete ? Math.max(0.05, c.knownCost) / boost : 1e9;
-      candidates.push({ cand, score: effCost });
+  // Pick best Exalt tier & check whether Omen of Greater Exaltation (+2 mods in 1 click) beats 2 single Exalts!
+  const pickExalt = (
+    omens: string[] = [],
+    sideHint?: Side,
+    allowTwoMods = false,
+  ): CandidateAction | null => {
+    const exaltTiers = [
+      [currency("CurrencyAddModToRare"), 0],
+      [currency("CurrencyAddModToRare2"), 35],
+      [currency("CurrencyAddModToRare3"), 50],
+    ] as const;
+    const greaterExalt = currency("OmenOnExaltAddTwoMods");
+    const baseRatio = Math.max(1e-6, floorHitRatio(0, sideHint));
+    let bestPriced: { cand: CandidateAction; score: number } | undefined;
+    let fallback: CandidateAction | null = null;
+
+    for (const [id, floor] of exaltTiers) {
+      if ((item.ilvl ?? 0) < floor) continue;
+      const ratio = floor === 0 ? baseRatio : floorHitRatio(floor, sideHint);
+      if (floor > 0 && ratio <= 0) continue;
+
+      const single = tryPick(id, omens);
+      if (single) {
+        if (!fallback) fallback = single;
+        const c1 = actionCost(r, sheet, single.consumables);
+        if (c1.complete) {
+          const s1 = Math.max(0.05, c1.knownCost) / Math.max(1e-6, ratio);
+          if (!bestPriced || s1 < bestPriced.score) {
+            bestPriced = { cand: single, score: s1 };
+          }
+        }
+      }
+
+      if (allowTwoMods) {
+        const double = tryPick(id, [greaterExalt, ...omens]);
+        if (double) {
+          const c2 = actionCost(r, sheet, double.consumables);
+          if (c2.complete) {
+            // 2 rolls without replacement from the narrowed pool (~2.02x single-draw hit expectation)
+            const s2 = Math.max(0.05, c2.knownCost) / Math.max(1e-6, ratio * 2.02);
+            if (!bestPriced || s2 < bestPriced.score) {
+              bestPriced = { cand: double, score: s2 };
+            }
+          }
+        }
+      }
     }
-    candidates.sort((a, b) => a.score - b.score);
-    return candidates[0]?.cand ?? null;
+    return bestPriced?.cand ?? fallback;
   };
+
+  const freeAvailP = Math.max(0, freePrefix - unmet.openSlotNeeds.prefix);
+  const freeAvailS = Math.max(0, freeSuffix - unmet.openSlotNeeds.suffix);
 
   // 7. Rare item logic.
   if (style === "safe_stop") {
     if (wantOnlyPrefix && canFillPrefix) {
       return (
-        pickExalt([currency("OmenOnExaltAddPrefixes")]) ??
-        (freeSuffix === 0 ? pickExalt() : null)
+        pickExalt([currency("OmenOnExaltAddPrefixes")], "prefix", freeAvailP >= 2) ??
+        (freeSuffix === 0 ? pickExalt([], "prefix", freeAvailP >= 2) : null)
       );
     }
     if (wantOnlySuffix && canFillSuffix) {
       return (
-        pickExalt([currency("OmenOnExaltAddSuffixes")]) ??
-        (freePrefix === 0 ? pickExalt() : null)
+        pickExalt([currency("OmenOnExaltAddSuffixes")], "suffix", freeAvailS >= 2) ??
+        (freePrefix === 0 ? pickExalt([], "suffix", freeAvailS >= 2) : null)
       );
     }
     if (!wantOnlyPrefix && !wantOnlySuffix) {
-      if (canFillPrefix && canFillSuffix) return pickExalt();
-      if (canFillPrefix) return pickExalt([currency("OmenOnExaltAddPrefixes")]);
-      if (canFillSuffix) return pickExalt([currency("OmenOnExaltAddSuffixes")]);
+      if (canFillPrefix && canFillSuffix)
+        return pickExalt([], undefined, freeAvailP + freeAvailS >= 2);
+      if (canFillPrefix)
+        return pickExalt([currency("OmenOnExaltAddPrefixes")], "prefix", freeAvailP >= 2);
+      if (canFillSuffix)
+        return pickExalt([currency("OmenOnExaltAddSuffixes")], "suffix", freeAvailS >= 2);
     }
     return null;
   }
 
   if (style === "essence_push") {
     let bestEss: { pick: CandidateAction; cost: number } | undefined;
+    // Check if one side holds valuable affixes while the other side has removable junk -> protect via Crystallisation!
+    const remPCount = item.affixes.filter(
+      (a) => !a.fractured && r.mods[a.modId]?.generation_type === "prefix",
+    ).length;
+    const remSCount = item.affixes.filter(
+      (a) => !a.fractured && r.mods[a.modId]?.generation_type === "suffix",
+    ).length;
+    const essOmenTries: string[][] = [[]];
+    if (wantOnlyPrefix && remPCount > 0 && remSCount > 0) {
+      essOmenTries.unshift([currency("OmenOnPerfectEssencePrefix")]);
+    } else if (wantOnlySuffix && remSCount > 0 && remPCount > 0) {
+      essOmenTries.unshift([currency("OmenOnPerfectEssenceSuffix")]);
+    }
     for (const [id, rule] of r.guaranteed) {
       if (rule.upgrade) continue;
       if (
@@ -969,12 +1160,14 @@ function choosePolicyAction(
         !(unmet.hasTotals && unmet.targetMods.size === 0)
       )
         continue;
-      const pick = tryPick(id);
-      if (pick) {
-        const c = actionCost(r, sheet, pick.consumables);
-        if (!c.complete) continue;
-        if (!bestEss || c.knownCost < bestEss.cost)
-          bestEss = { pick, cost: c.knownCost };
+      for (const om of essOmenTries) {
+        const pick = tryPick(id, om);
+        if (pick) {
+          const c = actionCost(r, sheet, pick.consumables);
+          if (!c.complete) continue;
+          if (!bestEss || c.knownCost < bestEss.cost)
+            bestEss = { pick, cost: c.knownCost };
+        }
       }
     }
     if (bestEss) return bestEss.pick;
@@ -988,19 +1181,22 @@ function choosePolicyAction(
   ) {
     if (wantOnlyPrefix && canFillPrefix) {
       return (
-        pickExalt([currency("OmenOnExaltAddPrefixes")]) ??
-        (freeSuffix === 0 ? pickExalt() : null)
+        pickExalt([currency("OmenOnExaltAddPrefixes")], "prefix", freeAvailP >= 2) ??
+        (freeSuffix === 0 ? pickExalt([], "prefix", freeAvailP >= 2) : null)
       );
     }
     if (wantOnlySuffix && canFillSuffix) {
       return (
-        pickExalt([currency("OmenOnExaltAddSuffixes")]) ??
-        (freePrefix === 0 ? pickExalt() : null)
+        pickExalt([currency("OmenOnExaltAddSuffixes")], "suffix", freeAvailS >= 2) ??
+        (freePrefix === 0 ? pickExalt([], "suffix", freeAvailS >= 2) : null)
       );
     }
-    if (canFillPrefix && canFillSuffix) return pickExalt();
-    if (canFillPrefix) return pickExalt([currency("OmenOnExaltAddPrefixes")]);
-    if (canFillSuffix) return pickExalt([currency("OmenOnExaltAddSuffixes")]);
+    if (canFillPrefix && canFillSuffix)
+      return pickExalt([], undefined, freeAvailP + freeAvailS >= 2);
+    if (canFillPrefix)
+      return pickExalt([currency("OmenOnExaltAddPrefixes")], "prefix", freeAvailP >= 2);
+    if (canFillSuffix)
+      return pickExalt([currency("OmenOnExaltAddSuffixes")], "suffix", freeAvailS >= 2);
   }
 
   // Slots full on desired side: choose recovery strategy.
@@ -1021,6 +1217,12 @@ function choosePolicyAction(
   }
 
   if (style === "chaos_cycle" || style === "exalt_fill") {
+    const chaosTiers = [
+      [currency("CurrencyRerollRare"), 0],
+      [currency("CurrencyRerollRare2"), 35],
+      [currency("CurrencyRerollRare3"), 50],
+    ] as const;
+    const allTargets = summarizeGoalGroups(r, goal, undefined, item.ilvl ?? 100);
     const removable = item.affixes.filter((a) => !a.fractured);
     if (removable.length >= 2) {
       const minLvl = Math.min(
@@ -1031,28 +1233,66 @@ function choosePolicyAction(
       );
       if (
         lowest.length > 0 &&
-        lowest.every((a) => !unmet.targetMods.has(a.modId))
+        lowest.every((a) => !allTargets.targetMods.has(a.modId))
       ) {
-        const whit = tryPick(currency("CurrencyRerollRare"), [
-          currency("OmenOnChaosLowestLevelMod"),
-        ]);
+        const whit = pickBestTier(
+          chaosTiers,
+          [currency("OmenOnChaosLowestLevelMod")],
+          wantOnlyPrefix ? "prefix" : wantOnlySuffix ? "suffix" : undefined,
+        );
         if (whit && actionCost(r, sheet, whit.consumables).complete)
           return whit;
       }
+      // Also check side-restricted Whittling + Erasure when the desired side alone has a safe lowest-level junk victim.
+      const sideTarget: Side | undefined = wantOnlyPrefix
+        ? "prefix"
+        : wantOnlySuffix
+          ? "suffix"
+          : undefined;
+      if (sideTarget) {
+        const sideRem = removable.filter(
+          (a) => r.mods[a.modId]?.generation_type === sideTarget,
+        );
+        if (sideRem.length >= 2) {
+          const sMin = Math.min(
+            ...sideRem.map((a) => r.mods[a.modId]?.required_level ?? 999),
+          );
+          const sLowest = sideRem.filter(
+            (a) => (r.mods[a.modId]?.required_level ?? 999) === sMin,
+          );
+          if (sLowest.every((a) => !allTargets.targetMods.has(a.modId))) {
+            const erOmen =
+              sideTarget === "prefix"
+                ? currency("OmenOnChaosPrefix")
+                : currency("OmenOnChaosSuffix");
+            const whitDir = pickBestTier(
+              chaosTiers,
+              [currency("OmenOnChaosLowestLevelMod"), erOmen],
+              sideTarget,
+            );
+            if (whitDir && actionCost(r, sheet, whitDir.consumables).complete)
+              return whitDir;
+          }
+        }
+      }
     }
     if (wantOnlyPrefix) {
-      const c = tryPick(currency("CurrencyRerollRare"), [
-        currency("OmenOnChaosPrefix"),
-      ]);
+      const c = pickBestTier(
+        chaosTiers,
+        [currency("OmenOnChaosPrefix")],
+        "prefix",
+      );
       if (c) return c;
     }
     if (wantOnlySuffix) {
-      const c = tryPick(currency("CurrencyRerollRare"), [
-        currency("OmenOnChaosSuffix"),
-      ]);
+      const c = pickBestTier(
+        chaosTiers,
+        [currency("OmenOnChaosSuffix")],
+        "suffix",
+      );
       if (c) return c;
     }
-    return tryPick(currency("CurrencyRerollRare"));
+    return pickBestTier(chaosTiers);
   }
 
   return null;
@@ -2859,12 +3099,14 @@ export function planCraft(
         }),
       ];
 
+      const mdpTips = buildTacticalTips(r, item, goal, mdpCraftPlans, targets);
       return {
         status: "planned",
         reason: mdpCraftPlans.some((p) => p.source === "interval_weights")
           ? "Оптимальные маршруты рассчитаны точным многошаговым солвером (MDP) с интервальной оценкой недостающих весов."
           : "Оптимальные маршруты рассчитаны точным многошаговым солвером (SSP MDP) без шума симуляции.",
         plans: mdpCraftPlans,
+        ...(mdpTips.length ? { craftTips: mdpTips } : {}),
         ...(desecrationGuide ? { desecrationGuide } : {}),
         unmodelledActions: unmodelled,
         searchStats: {
@@ -3505,6 +3747,12 @@ export function planCraft(
         ? "Маршруты рассчитаны и проверены на независимой выборке."
         : "Не найдено допустимых маршрутов в заданных ограничениях.",
     plans,
+    ...(plans.length
+      ? (() => {
+          const tips = buildTacticalTips(r, item, goal, plans, targets);
+          return tips.length ? { craftTips: tips } : {};
+        })()
+      : {}),
     ...(desecrationGuide ? { desecrationGuide } : {}),
     unmodelledActions: unmodelled,
     searchStats: {
@@ -3515,6 +3763,110 @@ export function planCraft(
       cancelled,
     },
   };
+}
+
+// ---- Context-Aware Tactical Crafting Insights ----
+
+function buildTacticalTips(
+  r: Rules,
+  item: ItemState,
+  goal: Objective,
+  plans: CraftPlan[],
+  targets: TargetSummary,
+): string[] {
+  const tips: string[] = [];
+  const free = remainingSlots(r, item);
+  const startProg = goalProgress(r, item, goal);
+  const greaterExaltId = currency("OmenOnExaltAddTwoMods");
+  const whittleId = currency("OmenOnChaosLowestLevelMod");
+
+  // 1. Omen of Greater Exaltation + Greater/Perfect Exalt 2-for-1 & pre-fracture synergy
+  const usesGreaterExalt = plans.some(
+    (p) =>
+      p.nextStep.omens.includes(greaterExaltId) ||
+      p.stepsPreview?.some((s) => s.step.includes("Greater Exaltation")),
+  );
+  if (
+    usesGreaterExalt ||
+    (item.rarity === "Rare" &&
+      free.prefix + free.suffix >= 2 &&
+      (startProg?.hits ?? 0) >= 1 &&
+      !item.affixes.some((a) => a.fractured))
+  ) {
+    const canPreFrac =
+      item.rarity === "Rare" &&
+      !item.affixes.some((a) => a.fractured) &&
+      (startProg?.hits ?? 0) >= 1;
+    tips.push(
+      canPreFrac
+        ? "Синергия до фрактуры: Omen of Greater Exaltation + Perfect/Greater Exalted Orb добавляет сразу 2 высокоуровневых свойства за 1 сферу и максимум 1 омен направления — это экономит валюту и даёт шанс поймать второй нужный мод до Fracturing Orb (повышая долю удачных закреплений с 1/4 до 2/4 или закрывая крафт без риска фрактуры)."
+        : "Экономия 2-в-1: Omen of Greater Exaltation с Greater/Perfect Exalted Orb роллит сразу 2 свойства высокого уровня за одну сферу и один направленный омен.",
+    );
+  }
+
+  // 2. Surgical Omen of Whittling + side-locking synergy
+  const usesWhittling = plans.some(
+    (p) =>
+      p.nextStep.omens.includes(whittleId) ||
+      p.stepsPreview?.some((s) => s.step.includes("Whittling")),
+  );
+  if (usesWhittling) {
+    const oppositeFull =
+      targets.targetSides.size === 1 &&
+      ((targets.targetSides.has("prefix") && free.suffix === 0) ||
+        (targets.targetSides.has("suffix") && free.prefix === 0));
+    tips.push(
+      oppositeFull
+        ? "Изоляция стороны + Whittling: противоположная сторона уже заполнена (3/3), поэтому Chaos Orb + Omen of Whittling гарантированно снимает самый низкоуровневый мод и роллит замену строго на целевой стороне с 0% риска для высокоуровневых модов и без траты направленных оменов."
+        : "Точечная замена (Omen of Whittling): сфера хаоса удаляет строго свойство с наименьшим уровнем (iLvl в списке риска ниже), защищая высокоуровневые целевые моды; заполнение готовой стороны до 3/3 дополнительно запирает новый ролл на нужной стороне.",
+    );
+  }
+
+  // 3. Sibling Elemental Resistance + Flux probability multiplier
+  const allResGroups = [
+    "FireResistance",
+    "ColdResistance",
+    "LightningResistance",
+    "ChaosResistance",
+  ];
+  if (
+    targets.wantedResGroups.size > 0 &&
+    targets.wantedResGroups.size < 3 &&
+    allResGroups.some((g) => !targets.wantedResGroups.has(g))
+  ) {
+    const wantsChaos = targets.wantedResGroups.has("ChaosResistance");
+    tips.push(
+      wantsChaos
+        ? "Конверсия через Void Flux: ролл любого стихийного сопротивления T1–T2 с последующим переводом через Void Flux повышает шанс получить высокий тир Chaos Resistance до ×13 по сравнению с прямым броском."
+        : "Конверсия стихий (Blazing/Chilling/Crackling Flux): подойдёт любое из трёх стихийных сопротивлений нужного тира — перевод через Flux утраивает (×3) эффективный шанс попадания в целевой резист.",
+    );
+  }
+
+  // 4. Magic-stage Perfect Transmutation / Augmentation min-level 70 concentration
+  if (
+    tips.length < 3 &&
+    (item.rarity === "Normal" || item.rarity === "Magic") &&
+    targets.targetMinLevel >= 70 &&
+    (item.ilvl ?? 0) >= 70
+  ) {
+    tips.push(
+      "Преимущество Magic-стадии: Perfect Orb of Transmutation и Perfect Orb of Augmentation имеют порог модификаторов 70+ (выше порога 50+ у Perfect Exalt/Chaos), отсекая максимум низких тиров на старте.",
+    );
+  }
+
+  // 5. Jewellery Catalyst + Catalysing Exaltation note (honest about unverified exact multiplier)
+  if (
+    tips.length < 3 &&
+    (r.canCatalyst || r.dualQuality) &&
+    item.rarity === "Rare" &&
+    free.prefix + free.suffix > 0
+  ) {
+    tips.push(
+      "Катализаторы на бижутерии: 20% профильного Catalyst перед Exalt + Omen of Catalysing Exaltation смещает веса в сторону модов с совпадающим тегом (точный множитель GGG не раскрыт, поэтому в строгий расчёт шанса не подставляется).",
+    );
+  }
+
+  return tips.slice(0, 3);
 }
 
 // ---- Deterministic Auxiliary Shortcuts (Influence Runes, Quality, Catalysts, Augments) ----

@@ -33,15 +33,24 @@ const QUICK_CURRENCIES = [
   ["Metadata/Items/Currency/CurrencyAddModToRare2", "Greater Exalted Orb"],
   ["Metadata/Items/Currency/CurrencyAddModToRare3", "Perfect Exalted Orb"],
   ["Metadata/Items/Currency/CurrencyRerollRare", "Chaos Orb"],
+  ["Metadata/Items/Currency/CurrencyRerollRare2", "Greater Chaos Orb"],
+  ["Metadata/Items/Currency/CurrencyRerollRare3", "Perfect Chaos Orb"],
   ["Metadata/Items/Currency/CurrencyRemoveMod", "Orb of Annulment"],
   ["Metadata/Items/Currency/CurrencyUpgradeMagicToRare", "Regal Orb"],
   ["Metadata/Items/Currency/CurrencyUpgradeToRare", "Orb of Alchemy"],
   ["Metadata/Items/Currency/CurrencyModValues", "Divine Orb"],
   ["Metadata/Items/Currency/CurrencyFractureRare", "Fracturing Orb"],
+  ["Metadata/Items/Currency/OmenOnExaltAddTwoMods", "Omen of Greater Exaltation"],
   ["Metadata/Items/Currency/OmenOnChaosLowestLevelMod", "Omen of Whittling"],
   ["Metadata/Items/Currency/OmenOnExaltAddPrefixes", "Omen of Sinistral Exaltation"],
   ["Metadata/Items/Currency/OmenOnExaltAddSuffixes", "Omen of Dextral Exaltation"],
+  ["Metadata/Items/Currency/OmenOnChaosPrefix", "Omen of Sinistral Erasure"],
+  ["Metadata/Items/Currency/OmenOnChaosSuffix", "Omen of Dextral Erasure"],
   ["Metadata/Items/Currency/OmenOnAnnulRemoveAbyssMod", "Omen of Light"],
+  ["Metadata/Items/Currency/CurrencyArcaneFluxFire", "Blazing Flux"],
+  ["Metadata/Items/Currency/CurrencyArcaneFluxCold", "Chilling Flux"],
+  ["Metadata/Items/Currency/CurrencyArcaneFluxLightning", "Crackling Flux"],
+  ["Metadata/Items/Currency/CurrencyArcaneFluxChaos", "Void Flux"],
 ] as const;
 
 export function CraftCard({ p }: { p: Panel }) {
@@ -265,7 +274,7 @@ export function CraftCard({ p }: { p: Panel }) {
             }
           >
             {(
-              ["balanced", "economical", "max_chance"] as StrategyId[]
+              ["balanced", "economical", "max_chance", "safe"] as StrategyId[]
             ).map((id) => (
               <option key={id} value={id} disabled={!comparison.byStrategy[id]}>
                 {strategyMeta[id].short}

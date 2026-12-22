@@ -1,20 +1,29 @@
 import {
   action,
   actionFamily,
+  actionValidated,
   availableActions,
   omenOptions,
 } from "./actions.mts";
-import { evaluateGoal, goalProgress, type Objective } from "./objective.mts";
+import {
+  contributingModsForTotal,
+  evaluateGoal,
+  goalProgress,
+  type Objective,
+} from "./objective.mts";
 import {
   currency,
+  effectiveNormalIds,
+  pool,
   unknown,
   type ItemState,
   type Problem,
   type Rules,
+  type Side,
 } from "./rules.mts";
 import type { Request } from "./transition.mts";
 
-export const ODDS_ENGINE_VERSION = "1.2";
+export const ODDS_ENGINE_VERSION = "1.3";
 
 const CATALYSING_OMEN = currency("OmenOnExaltConsumeQuality");
 
@@ -471,7 +480,7 @@ export function enumerateAction(
       return;
     }
     calls++;
-    const result = action(r, item, { ...req, outcomes });
+    const result = actionValidated(r, item, { ...req, outcomes });
     const step = nextStep(r, item, req, result, ctx);
     if ("status" in step) problem = step;
     else if ("options" in step) {
@@ -533,7 +542,7 @@ export function sampleAction(
   const outcomes: string[] = [];
   let estimated = false;
   for (;;) {
-    const result = action(r, item, { ...req, outcomes });
+    const result = actionValidated(r, item, { ...req, outcomes });
     const step = nextStep(r, item, req, result, ctx);
     if ("status" in step) return step;
     if (!("options" in step)) return estimated ? { ...step, estimated: true } : step;
@@ -677,6 +686,237 @@ export function isGoalBricked(r: Rules, item: ItemState, goal: Objective) {
   return false;
 }
 
+const SLOT_CAP_STATS = new Set([
+  "local_maximum_prefixes_allowed_+",
+  "local_maximum_suffixes_allowed_+",
+]);
+
+export function goalRelevantModSet(
+  r: Rules,
+  goal: Objective,
+  ilvl = 100,
+): Set<string> {
+  const rel = new Set<string>();
+  let hasLocalTotal = false;
+  for (const g of goal) {
+    for (const c of g.choices) {
+      if (c.kind === "mod") {
+        rel.add(c.modId);
+        if (c.better) {
+          const tier = r.b.normal.find((t) => t.modId === c.modId);
+          if (tier?.tierByLevel) {
+            for (const t of r.b.normal) {
+              if (
+                t.family === tier.family &&
+                t.side === tier.side &&
+                t.tierByLevel &&
+                t.tierByLevel <= tier.tierByLevel
+              ) {
+                rel.add(t.modId);
+              }
+            }
+          }
+        }
+      } else if (c.kind === "total") {
+        const contrib = contributingModsForTotal(r, c.field, ilvl);
+        for (const id of contrib.modIds) rel.add(id);
+        if (
+          [
+            "dps",
+            "pdps",
+            "edps",
+            "attacksPerSecond",
+            "critChance",
+            "armour",
+            "evasion",
+            "energyShield",
+            "block",
+            "ward",
+          ].includes(c.field)
+        ) {
+          hasLocalTotal = true;
+        }
+      }
+    }
+  }
+  for (const [id, m] of Object.entries(r.mods)) {
+    if (
+      m.stats.some(
+        (s) =>
+          SLOT_CAP_STATS.has(s.id) ||
+          (hasLocalTotal && s.id.startsWith("local_")),
+      )
+    ) {
+      rel.add(id);
+    }
+  }
+  return rel;
+}
+
+function stepProbBounds(
+  step: {
+    options: string[];
+    weights: number[];
+    estimated: boolean;
+    rawWeights?: Array<number | null>;
+    range?: { lo: number; mid: number; hi: number };
+  },
+  i: number,
+): { p: number; pLo: number; pHi: number } {
+  const p = step.weights[i];
+  if (!step.estimated || !step.rawWeights || !step.range) {
+    return { p, pLo: p, pHi: p };
+  }
+  const { lo, hi } = step.range;
+  const knownSum = step.rawWeights.reduce<number>(
+    (s, w) => s + (w && w > 0 ? w : 0),
+    0,
+  );
+  const missingCount = step.rawWeights.filter((w) => !w || w <= 0).length;
+  const w = step.rawWeights[i];
+  const isMiss = !w || w <= 0;
+  const ownLo = isMiss ? lo : w;
+  const ownHi = isMiss ? hi : w;
+  const otherMiss = isMiss ? missingCount - 1 : missingCount;
+  const otherKnown = isMiss ? knownSum : knownSum - w;
+  return {
+    p,
+    pLo: ownLo / (ownLo + otherKnown + otherMiss * hi),
+    pHi: ownHi / (ownHi + otherKnown + otherMiss * lo),
+  };
+}
+
+// Exact analytical 2-draw combinatorics for Omen of Greater Exaltation (N * (N-1) up to 45k pairs),
+// coalescing goal-inert 2nd draws by side so exact evaluation finishes in ~2-5 ms without Monte Carlo noise.
+function enumerateTwoModExaltExact(
+  r: Rules,
+  item: ItemState,
+  req: Request,
+  goal: Objective,
+  shouldCancel: (() => boolean) | undefined,
+  ctx: StepContext,
+): Leaf[] | Problem | "cancelled" | null {
+  if (
+    actionFamily(r, req.id) !== "AddModToRare" ||
+    !req.omens.includes(currency("OmenOnExaltAddTwoMods"))
+  ) {
+    return null;
+  }
+  const res1 = actionValidated(r, item, { ...req, outcomes: [] });
+  const step1 = nextStep(r, item, req, res1, ctx);
+  if ("status" in step1) return step1;
+  if (!("options" in step1)) {
+    return [{ p: 1, item: step1.item, outcome: step1.outcome }];
+  }
+
+  const floor = req.id.endsWith("3") ? 50 : req.id.endsWith("2") ? 35 : 0;
+  const sideOmen: Side | undefined = req.omens.some((o) =>
+    o.endsWith("Prefixes"),
+  )
+    ? "prefix"
+    : req.omens.some((o) => o.endsWith("Suffixes"))
+      ? "suffix"
+      : undefined;
+  const relevant = goalRelevantModSet(r, goal, item.ilvl ?? 100);
+  const normalIds = effectiveNormalIds(r, item);
+  const leaves: Leaf[] = [];
+
+  for (let i = 0; i < step1.options.length; i++) {
+    if (shouldCancel?.()) return "cancelled";
+    const m1 = step1.options[i];
+    const b1 = stepProbBounds(step1, i);
+    const item1: ItemState = {
+      ...item,
+      affixes: [...item.affixes, { modId: m1 }],
+    };
+    const pool2 = pool(r, item1, normalIds, floor, sideOmen);
+    if (!pool2.length) continue;
+    const dist2 = distributionWithBounds(
+      r,
+      "add",
+      pool2,
+      ctx.allowIntervalWeights ?? false,
+    );
+    if ("status" in dist2) return dist2;
+    if (dist2.estimated && ctx.missingWeightMods) {
+      for (const id of dist2.missingMods) ctx.missingWeightMods.add(id);
+    }
+    const step2 = {
+      options: pool2,
+      weights: dist2.weights,
+      step: "add",
+      estimated: dist2.estimated,
+      rawWeights: dist2.rawWeights,
+      range: dist2.range,
+    };
+    const est = step1.estimated || step2.estimated;
+
+    let inertP = 0,
+      inertPLo = 0,
+      inertPHi = 0,
+      inertPRep: string | undefined;
+    let inertS = 0,
+      inertSLo = 0,
+      inertSHi = 0,
+      inertSRep: string | undefined;
+
+    for (let j = 0; j < pool2.length; j++) {
+      const m2 = pool2[j];
+      const b2 = stepProbBounds(step2, j);
+      const p = b1.p * b2.p;
+      const pLo = b1.pLo * b2.pLo;
+      const pHi = b1.pHi * b2.pHi;
+      if (!relevant.has(m2)) {
+        const s2 = r.mods[m2]?.generation_type;
+        if (s2 === "prefix") {
+          inertP += p;
+          inertPLo += pLo;
+          inertPHi += pHi;
+          inertPRep ??= m2;
+          continue;
+        }
+        if (s2 === "suffix") {
+          inertS += p;
+          inertSLo += pLo;
+          inertSHi += pHi;
+          inertSRep ??= m2;
+          continue;
+        }
+      }
+      leaves.push({
+        p,
+        ...(est ? { pLo, pHi, estimated: true } : {}),
+        item: {
+          ...item1,
+          affixes: [...item1.affixes, { modId: m2 }],
+        },
+      });
+    }
+
+    if (inertPRep && inertP > 0) {
+      leaves.push({
+        p: inertP,
+        ...(est ? { pLo: inertPLo, pHi: inertPHi, estimated: true } : {}),
+        item: {
+          ...item1,
+          affixes: [...item1.affixes, { modId: inertPRep }],
+        },
+      });
+    }
+    if (inertSRep && inertS > 0) {
+      leaves.push({
+        p: inertS,
+        ...(est ? { pLo: inertSLo, pHi: inertSHi, estimated: true } : {}),
+        item: {
+          ...item1,
+          affixes: [...item1.affixes, { modId: inertSRep }],
+        },
+      });
+    }
+  }
+  return leaves;
+}
+
 export function actionOdds(
   r: Rules,
   item: ItemState,
@@ -718,14 +958,24 @@ export function actionOdds(
     allowIntervalWeights: options.allowIntervalWeights ?? false,
     missingWeightMods,
   };
-  let leaves = enumerateAction(
+  const fastTwoExalt = enumerateTwoModExaltExact(
     r,
     item,
     req,
-    budget,
+    goal,
     options.shouldCancel,
     stepCtx,
   );
+  let leaves =
+    fastTwoExalt ??
+    enumerateAction(
+      r,
+      item,
+      req,
+      budget,
+      options.shouldCancel,
+      stepCtx,
+    );
   if (leaves === "cancelled") return unknown("Расчёт отменён.");
   let exact = true;
   let aborted = false;

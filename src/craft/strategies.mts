@@ -57,9 +57,28 @@ function primaryChance(p: CraftPlan, budgetMode: boolean) {
     : p.attemptSuccess;
 }
 
+function hasCurrencyOnlyCost(p: CraftPlan): boolean {
+  if (p.cost.expectedTotalCost === null) return false;
+  if (p.cost.complete) return true;
+  return (
+    p.cost.missingItems.length > 0 &&
+    p.cost.missingItems.every((m) => m.startsWith("База «"))
+  );
+}
+
 function comparableCost(p: CraftPlan): number {
   if (!p.cost.complete || p.cost.expectedTotalCost === null) return Infinity;
   return p.cost.expectedTotalCost;
+}
+
+function rankingCost(p: CraftPlan): number {
+  if (p.cost.complete && p.cost.expectedTotalCost !== null) {
+    return p.cost.expectedTotalCost;
+  }
+  if (hasCurrencyOnlyCost(p) && p.cost.expectedTotalCost !== null) {
+    return p.cost.expectedTotalCost;
+  }
+  return Infinity;
 }
 
 function isIncompleteOrGap(p: CraftPlan): boolean {
@@ -75,22 +94,31 @@ function isIncompleteOrGap(p: CraftPlan): boolean {
 // unknown runs can never dominate a complete plan!
 function dominates(a: CraftPlan, b: CraftPlan, budgetMode: boolean): boolean {
   if (!a.cost.complete && b.cost.complete) return false;
+  if (!hasCurrencyOnlyCost(a) && hasCurrencyOnlyCost(b)) return false;
   if (isIncompleteOrGap(a) && !isIncompleteOrGap(b)) return false;
-  const costA = comparableCost(a);
-  const costB = comparableCost(b);
+  const bothCurrencyComparable =
+    (a.cost.complete && b.cost.complete) ||
+    (!a.cost.complete &&
+      !b.cost.complete &&
+      hasCurrencyOnlyCost(a) &&
+      hasCurrencyOnlyCost(b));
+  const costA = bothCurrencyComparable ? rankingCost(a) : comparableCost(a);
+  const costB = bothCurrencyComparable ? rankingCost(b) : comparableCost(b);
   const succA = primaryChance(a, budgetMode);
   const succB = primaryChance(b, budgetMode);
   const riskA = a.risk.total;
   const riskB = b.risk.total;
 
   const costOk =
-    (!a.cost.complete && !b.cost.complete) || costA <= costB + 1e-9;
+    (!a.cost.complete && !b.cost.complete && !bothCurrencyComparable) ||
+    costA <= costB + 1e-9;
   const succOk = succA >= succB - 1e-9;
   const riskOk = riskA <= riskB + 1e-9;
   if (!costOk || !succOk || !riskOk) return false;
 
   const costBetter =
-    a.cost.complete && (!b.cost.complete || costA < costB - 1e-9);
+    (a.cost.complete && (!b.cost.complete || costA < costB - 1e-9)) ||
+    (bothCurrencyComparable && costA < costB - 1e-9);
   const succBetter = succA > succB + 1e-9;
   const riskBetter = riskA < riskB - 1e-9;
   return costBetter || succBetter || riskBetter;
@@ -211,8 +239,8 @@ export function compareStrategies(
     (a, b) =>
       primaryChance(plans[b], budgetMode) -
         primaryChance(plans[a], budgetMode) ||
+      rankingCost(plans[a]) - rankingCost(plans[b]) ||
       plans[b].nextStep.stepProgress - plans[a].nextStep.stepProgress ||
-      comparableCost(plans[a]) - comparableCost(plans[b]) ||
       tieBreakWanted(plans[a], plans[b]),
   );
   const chanceIdx = byChance[0];
@@ -230,16 +258,28 @@ export function compareStrategies(
       plans[a].risk.total - plans[b].risk.total ||
       primaryChance(plans[b], budgetMode) -
         primaryChance(plans[a], budgetMode) ||
-      comparableCost(plans[a]) - comparableCost(plans[b]) ||
+      rankingCost(plans[a]) - rankingCost(plans[b]) ||
       tieBreakWanted(plans[a], plans[b]),
   );
   const safeIdx = safePool[0];
 
   // 5. Balanced: minimax regret over normalized (cost, success, risk) on Pareto front.
   // Constant metrics have range 0 and contribute 0 regret (do not distort order).
-  const comparableForBalance = pricedAchieving.length ? pricedAchieving : pool;
+  // When all plans only lack a base price (currency costs are known), still compare currency cost!
+  const currencyPricedAchieving = pool.filter(
+    (i) =>
+      !isIncompleteOrGap(plans[i]) &&
+      hasCurrencyOnlyCost(plans[i]) &&
+      primaryChance(plans[i], budgetMode) > 0,
+  );
+  const comparableForBalance = pricedAchieving.length
+    ? pricedAchieving
+    : currencyPricedAchieving.length
+      ? currencyPricedAchieving
+      : pool;
+  const costFn = pricedAchieving.length ? comparableCost : rankingCost;
   const costs = comparableForBalance
-    .map((i) => comparableCost(plans[i]))
+    .map((i) => costFn(plans[i]))
     .filter(Number.isFinite);
   const minCost = costs.length ? Math.min(...costs) : 0;
   const maxCost = costs.length ? Math.max(...costs) : 0;
@@ -257,7 +297,7 @@ export function compareStrategies(
   const balanceScores = new Map<number, number>();
   for (const i of comparableForBalance) {
     const p = plans[i];
-    const c = comparableCost(p);
+    const c = costFn(p);
     const s = primaryChance(p, budgetMode);
     const r = p.risk.total;
     const regCost =

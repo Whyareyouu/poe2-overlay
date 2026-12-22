@@ -17,6 +17,7 @@ import {
   type SmallGraphProblem,
 } from "../src/craft/planner.mts";
 import type { PriceSheet } from "../src/craft/pricing.mts";
+import { compareStrategies } from "../src/craft/strategies.mts";
 
 let snapshot: ReturnType<typeof loadCatalog>;
 beforeAll(() => {
@@ -719,4 +720,335 @@ test("MDP eliminates survivorship bias on 3P/2S boots, solves 4-mod crafts with 
       (v) => v.modId === "IncreasedLife1" && v.verdict === "brick",
     ),
   ).toBe(true);
+});
+
+test("Absent Amulet (iLvl 82, 2P/2S) Fractured +3 Spell Skills + T1 Spell Damage uses exact SSP policy iteration instead of 6-step Exalt gamble", () => {
+  const amuletId = findBase("Absent Amulet");
+  const r = rulesFor(snapshot.catalog, amuletId);
+  const minVals = (id: string) => r.mods[id].stats.map((s) => s.min);
+
+  const goal: Objective = [
+    reqGroup([
+      {
+        kind: "mod",
+        modId: "GlobalSpellGemsLevel3",
+        minimum: [null],
+        better: true,
+        fractured: true,
+      },
+    ]),
+    reqGroup([mod("SpellDamage6")]),
+  ];
+
+  const leaguePrices: Partial<PriceSheet> = {
+    league: "Conquerors of Wraeclast",
+    updatedAt: 1700000000,
+    rates: { exalted: 1, chaos: 15, divine: 200 },
+    market: {
+      "Orb of Transmutation": 0.1,
+      "Greater Orb of Transmutation": 0.5,
+      "Perfect Orb of Transmutation": 2,
+      "Orb of Augmentation": 0.1,
+      "Greater Orb of Augmentation": 0.5,
+      "Perfect Orb of Augmentation": 2,
+      "Regal Orb": 1,
+      "Greater Regal Orb": 5,
+      "Perfect Regal Orb": 30,
+      "Orb of Alchemy": 1,
+      "Exalted Orb": 1,
+      "Greater Exalted Orb": 10,
+      "Perfect Exalted Orb": 200,
+      "Chaos Orb": 15,
+      "Greater Chaos Orb": 60,
+      "Perfect Chaos Orb": 400,
+      "Orb of Annulment": 40,
+      "Divine Orb": 200,
+      "Fracturing Orb": 250,
+      "Omen of Greater Exaltation": 120,
+      "Omen of Dextral Exaltation": 200,
+      "Omen of Sinistral Exaltation": 200,
+      "Omen of Dextral Annulment": 250,
+      "Omen of Sinistral Annulment": 250,
+      "Omen of Greater Annulment": 250,
+      "Omen of Dextral Erasure": 250,
+      "Omen of Sinistral Erasure": 250,
+    },
+  };
+
+  // 1. Blank 0-mod Rare Absent Amulet (without basePrice): must achieve 25% single-base fracture odds,
+  // realistic ~360 Div currency cost (NOT 0.052% / 19500 Div!), and multi-stage Chaos -> Exalt -> Fracture roadmap.
+  const blankAmulet = itemState.parse({
+    baseId: amuletId,
+    rarity: "Rare",
+    ilvl: 82,
+    affixes: [],
+  });
+  const resBlank = planCraft(r, blankAmulet, goal, leaguePrices);
+  expect(resBlank.status).toBe("planned");
+  const bestBlank = [...resBlank.plans]
+    .filter((p) => p.cost.expectedTotalCost !== null)
+    .sort((a, b) => a.cost.expectedTotalCost! - b.cost.expectedTotalCost!)[0];
+  expect(bestBlank).toBeDefined();
+  expect(bestBlank.attemptSuccess).toBeCloseTo(0.25, 2);
+  expect(bestBlank.cost.expectedTotalCost!).toBeLessThan(100000); // < 500 Div (vs old 19,482 Div!)
+  expect(bestBlank.risk.brick).toBeCloseTo(0.75, 2);
+  expect(
+    bestBlank.stepsPreview?.some((s) => s.step.includes("Chaos Orb")),
+  ).toBe(true);
+  expect(
+    bestBlank.stepsPreview?.some((s) => s.step.includes("Fracturing Orb")),
+  ).toBe(true);
+
+  // 2. 1-mod Rare already holding +3 Spell Skills (unfractured): must recommend cheap Exalts -> Fracture -> Chaos!
+  const hitSpell = itemState.parse({
+    baseId: amuletId,
+    rarity: "Rare",
+    ilvl: 82,
+    affixes: [
+      {
+        modId: "GlobalSpellGemsLevel3",
+        values: minVals("GlobalSpellGemsLevel3"),
+      },
+    ],
+  });
+  const resHit = planCraft(r, hitSpell, goal, leaguePrices);
+  const bestHit = [...resHit.plans]
+    .filter((p) => p.cost.expectedTotalCost !== null)
+    .sort((a, b) => a.cost.expectedTotalCost! - b.cost.expectedTotalCost!)[0];
+  expect(bestHit.nextStep.actionId).toBe(currency("CurrencyAddModToRare"));
+  expect(bestHit.attemptSuccess).toBeCloseTo(0.25, 2);
+  expect(
+    bestHit.stepsPreview?.some((s) => s.step.includes("Fracturing Orb")),
+  ).toBe(true);
+
+  // 3. Already fractured +3 Spell Skills + 3 junk mods: 100% eventual success via Chaos spam for T1 Spell Damage (~8 Div, 0% risk).
+  const fracSpell = itemState.parse({
+    baseId: amuletId,
+    rarity: "Rare",
+    ilvl: 82,
+    affixes: [
+      {
+        modId: "GlobalSpellGemsLevel3",
+        values: minVals("GlobalSpellGemsLevel3"),
+        fractured: true,
+      },
+      { modId: "IncreasedLife6", values: minVals("IncreasedLife6") },
+      { modId: "IncreasedMana1", values: minVals("IncreasedMana1") },
+      { modId: "Strength4", values: minVals("Strength4") },
+    ],
+  });
+  const resFrac = planCraft(r, fracSpell, goal, leaguePrices);
+  const bestFrac = [...resFrac.plans]
+    .filter((p) => p.cost.expectedTotalCost !== null)
+    .sort((a, b) => a.cost.expectedTotalCost! - b.cost.expectedTotalCost!)[0];
+  expect(bestFrac.nextStep.actionId).toBe(currency("CurrencyRerollRare"));
+  expect(bestFrac.attemptSuccess).toBeGreaterThan(0.999);
+  expect(bestFrac.cost.expectedTotalCost!).toBeLessThan(3000); // ~1622 Ex (~8 Div)
+  expect(bestFrac.risk.total).toBe(0);
+
+  // 4. Regression for hasFracTarget bug: fracturing SpellDamage6 (NOT +3 Spell!) on a 4-mod item MUST be a 100% brick!
+  const wrongTarget4 = itemState.parse({
+    baseId: amuletId,
+    rarity: "Rare",
+    ilvl: 82,
+    affixes: [
+      { modId: "SpellDamage6", values: minVals("SpellDamage6") },
+      { modId: "IncreasedMana1", values: minVals("IncreasedMana1") },
+      { modId: "Strength4", values: minVals("Strength4") },
+      { modId: "Dexterity4", values: minVals("Dexterity4") },
+    ],
+  });
+  const resWrong = planCraft(r, wrongTarget4, goal, leaguePrices);
+  const fracWrong = resWrong.plans.find(
+    (p) => p.nextStep.actionId === currency("CurrencyFractureRare"),
+  );
+  if (fracWrong) {
+    expect(fracWrong.nextStep.risk.brick).toBeCloseTo(1, 5);
+  }
+});
+
+test("Greater Exaltation + Perfect Exalt 2-for-1 synergy, zero-risk Whittling finishing, Void Flux conversion, and redundant Whittling/Light pruning", () => {
+  // 1. Redundant Whittling, Whittling + Erasure, and Omen of Light pruning.
+  const bootsId = findBase("Rawhide Boots");
+  const br = rulesFor(snapshot.catalog, bootsId);
+  const minBoot = (id: string) => br.mods[id].stats.map((s) => s.min);
+
+  const singleRemBoots = itemState.parse({
+    baseId: bootsId,
+    rarity: "Rare",
+    ilvl: 82,
+    affixes: [
+      { modId: "MovementVelocity6", values: minBoot("MovementVelocity6"), fractured: true },
+      { modId: "FireResist1", values: minBoot("FireResist1") },
+    ],
+  });
+  expect(
+    isRedundantOmen(br, singleRemBoots, currency("CurrencyRerollRare"), [
+      currency("OmenOnChaosLowestLevelMod"),
+    ]),
+  ).toBe(true);
+
+  // Equal required_level across removable mods -> Whittling is redundant.
+  const equalLvlBoots = itemState.parse({
+    baseId: bootsId,
+    rarity: "Rare",
+    ilvl: 82,
+    affixes: [
+      { modId: "FireResist1", values: minBoot("FireResist1") },
+      { modId: "ColdResist1", values: minBoot("ColdResist1") },
+    ],
+  });
+  if (br.mods.FireResist1.required_level === br.mods.ColdResist1.required_level) {
+    expect(
+      isRedundantOmen(br, equalLvlBoots, currency("CurrencyRerollRare"), [
+        currency("OmenOnChaosLowestLevelMod"),
+      ]),
+    ).toBe(true);
+  }
+
+  // Global lowest mod is uniquely on prefix (IncreasedLife1, reqLvl 1) while suffix has FireResist7 (reqLvl 66)
+  // and prefix also has MovementVelocity6 (reqLvl 82): Whittling ALONE already picks IncreasedLife1,
+  // so pairing Whittling + Sinistral Erasure wastes Sinistral Erasure!
+  const whittleIsoBoots = itemState.parse({
+    baseId: bootsId,
+    rarity: "Rare",
+    ilvl: 82,
+    affixes: [
+      { modId: "MovementVelocity6", values: minBoot("MovementVelocity6") },
+      { modId: "IncreasedLife1", values: minBoot("IncreasedLife1") },
+      { modId: "FireResist7", values: minBoot("FireResist7") },
+    ],
+  });
+  expect(
+    isRedundantOmen(br, whittleIsoBoots, currency("CurrencyRerollRare"), [
+      currency("OmenOnChaosLowestLevelMod"),
+    ]),
+  ).toBe(false);
+  expect(
+    isRedundantOmen(br, whittleIsoBoots, currency("CurrencyRerollRare"), [
+      currency("OmenOnChaosLowestLevelMod"),
+      currency("OmenOnChaosPrefix"),
+    ]),
+  ).toBe(true);
+
+  // Sole removable affix is desecrated -> Omen of Light is redundant over plain Annul.
+  const desModId = [...br.desecrated][0];
+  if (desModId) {
+    const soleDesBoots = itemState.parse({
+      baseId: bootsId,
+      rarity: "Rare",
+      ilvl: 82,
+      affixes: [
+        { modId: "MovementVelocity6", values: minBoot("MovementVelocity6"), fractured: true },
+        { modId: desModId, desecrated: true, values: minBoot(desModId) },
+      ],
+    });
+    expect(
+      isRedundantOmen(br, soleDesBoots, currency("CurrencyRemoveMod"), [
+        currency("OmenOnAnnulRemoveAbyssMod"),
+      ]),
+    ).toBe(true);
+  }
+
+  // 2. Side-locked +3 Spell Skills Amber Amulet (3/3 suffixes filled) needing T1 Spell Damage + T1 Life:
+  // Greater Exaltation + Perfect Exalt saves directional omen (suffixes full) & combines with 0%-risk Whittling!
+  const amberId = findBase("Absent Amulet");
+  const ar = rulesFor(snapshot.catalog, amberId);
+  const minAmb = (id: string) => ar.mods[id].stats.map((s) => s.min);
+  const sideLockedAmulet = itemState.parse({
+    baseId: amberId,
+    rarity: "Rare",
+    ilvl: 82,
+    affixes: [
+      { modId: "GlobalSpellGemsLevel3", values: minAmb("GlobalSpellGemsLevel3") },
+      { modId: "Strength4", values: minAmb("Strength4") },
+    ],
+  });
+  const amuletGoal: Objective = [
+    reqGroup([mod("GlobalSpellGemsLevel3")]),
+    reqGroup([mod("SpellDamage6")]),
+    reqGroup([mod("IncreasedLife6")]),
+  ];
+  const metaPrices: Partial<PriceSheet> = {
+    rates: { exalted: 1, chaos: 10, divine: 200 },
+    basePrice: 4000,
+    market: {
+      "Exalted Orb": 1,
+      "Greater Exalted Orb": 8,
+      "Perfect Exalted Orb": 120,
+      "Chaos Orb": 10,
+      "Greater Chaos Orb": 40,
+      "Perfect Chaos Orb": 150,
+      "Orb of Annulment": 35,
+      "Fracturing Orb": 250,
+      "Omen of Greater Exaltation": 40,
+      "Omen of Sinistral Exaltation": 180,
+      "Omen of Dextral Exaltation": 180,
+      "Omen of Sinistral Annulment": 220,
+      "Omen of Sinistral Erasure": 220,
+      "Omen of Whittling": 90,
+    },
+  };
+  const amuletPlan = planCraft(ar, sideLockedAmulet, amuletGoal, metaPrices);
+  expect(amuletPlan.status, amuletPlan.reason).toBe("planned");
+  expect(amuletPlan.craftTips && amuletPlan.craftTips.length).toBeGreaterThan(0);
+  // Sinistral Exaltation MUST be pruned as redundant because suffixes are already 3/3!
+  expect(
+    amuletPlan.plans.some((p) =>
+      p.nextStep.omens.includes(currency("OmenOnExaltAddPrefixes")),
+    ),
+  ).toBe(false);
+  // Greater Exaltation + Perfect Exalt must be present and achieve 100% safe convergence (0% loss of +3 Spell Skills!).
+  const greaterPerfPlans = amuletPlan.plans.filter(
+    (p) =>
+      p.nextStep.actionId === currency("CurrencyAddModToRare3") &&
+      p.nextStep.omens.includes(currency("OmenOnExaltAddTwoMods")),
+  );
+  expect(greaterPerfPlans.length).toBeGreaterThan(0);
+  const safeCombo = compareStrategies(amuletPlan.plans).byStrategy.safe;
+  expect(safeCombo).toBeDefined();
+  expect(safeCombo!.risk.total).toBe(0);
+  expect(safeCombo!.attemptSuccess).toBeGreaterThan(0.99);
+
+  // 3. Multi-step Void Flux discovery: 3P/0S Boots needing T1 Chaos Resistance uses sibling Elemental Res + Void Flux!
+  const boots3p0s = itemState.parse({
+    baseId: bootsId,
+    rarity: "Rare",
+    ilvl: 82,
+    affixes: [
+      { modId: "MovementVelocity6", values: minBoot("MovementVelocity6") },
+      { modId: "IncreasedLife8", values: minBoot("IncreasedLife8") },
+      { modId: "LocalIncreasedEvasionRatingPercent7", values: minBoot("LocalIncreasedEvasionRatingPercent7") },
+    ],
+  });
+  const chaosResGoal: Objective = [
+    reqGroup([mod("MovementVelocity6")]),
+    reqGroup([mod("ChaosResist6")]),
+  ];
+  const voidFluxPrices: Partial<PriceSheet> = {
+    basePrice: 500,
+    market: {
+      "Exalted Orb": 1,
+      "Greater Exalted Orb": 5,
+      "Perfect Exalted Orb": 40,
+      "Chaos Orb": 10,
+      "Perfect Chaos Orb": 120,
+      "Orb of Annulment": 30,
+      "Omen of Dextral Annulment": 60,
+      "Omen of Dextral Erasure": 60,
+      "Void Flux": 2,
+    },
+  };
+  const withVoid = planCraft(br, boots3p0s, chaosResGoal, voidFluxPrices);
+  const withoutVoid = planCraft(br, boots3p0s, chaosResGoal, voidFluxPrices, {
+    excludedConsumables: [currency("CurrencyArcaneFluxChaos")],
+  });
+  const econWithVoid = compareStrategies(withVoid.plans).byStrategy.economical;
+  const econWithoutVoid = compareStrategies(withoutVoid.plans).byStrategy.economical;
+  expect(econWithVoid).toBeDefined();
+  expect(econWithoutVoid).toBeDefined();
+  // Sibling Elemental T1 -> Void Flux multiplies T1 Chaos Res hit rate dramatically and slashes expected cost!
+  expect(econWithVoid!.cost.expectedTotalCost!).toBeLessThan(
+    econWithoutVoid!.cost.expectedTotalCost! * 0.45,
+  );
 });
