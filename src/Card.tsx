@@ -169,7 +169,7 @@ function Row({
               <option key={id}>{id}</option>
             ))}
           </select>
-        ) : (
+        ) : f.template && !f.template.includes("#") ? null : (
           (["min", "max"] as const).map((k) => (
             <input
               key={k}

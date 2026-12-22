@@ -136,6 +136,8 @@ app
       queries++;
       assert.equal(league, "Standard");
       lastStats = body.query.stats[0].filters;
+      if (body.query.type === "Diamond")
+        return { id: "diamond", at: Date.now(), listings: [] };
       if (token === 5 && finishRequest)
         return { id: "empty", at: Date.now(), listings: [] };
       if (token === 5)
@@ -609,6 +611,38 @@ app
       run(
         `[...document.querySelectorAll("article button")].find(b => b.textContent.includes("${label}")).click()`,
       );
+    w.webContents.send("panel", {
+      settings,
+      mode: "item",
+      book,
+      revision: 9,
+      text: `Item Class: Jewels
+Rarity: Unique
+Pale Sovereign's Demand
+Diamond
+--------
+Limited to: 1
+--------
+Item Level: 82
+--------
+{ Unique Modifier }
+Grants Lesser Assault Affinity(...) — Unscalable Value
+{ Unique Modifier }
+Grants Moderate Gelid Affinity(...) — Unscalable Value`,
+    });
+    await run("true");
+    await toggle("Lesser Assault Affinity");
+    await toggle("Moderate Gelid Affinity");
+    assert.equal(
+      await run('document.querySelectorAll("[data-kind=stat] input").length'),
+      0,
+    );
+    await run("document.querySelector('footer button').click()");
+    assert.deepEqual(
+      lastStats.map((f) => f.id),
+      ["explicit.stat_1867001943|15", "explicit.stat_3850797892|6"],
+    );
+    await capture("unique-affinities");
     for (const scale of [1, 1.25, 1.5]) {
       w.setContentSize(Math.round(635 * scale), 740);
       w.webContents.send("panel", {

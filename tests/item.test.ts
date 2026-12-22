@@ -1,5 +1,15 @@
 import { test, expect } from "vitest";
-import { parse, tradeQuery, tradeURL, loosen } from "../src/item";
+import {
+  parse,
+  parseDescription,
+  tradeQuery,
+  tradeURL,
+  loosen,
+  modifier,
+} from "../src/item";
+import { similar } from "../src/search";
+import { editFilter } from "../src/totals";
+import stats from "../data/trade-stats.json";
 const wand = `Item Class: Wands
 Rarity: Unique
 Cursecarver
@@ -36,6 +46,160 @@ test("unique, rolls, negative and rune mods", () => {
   ).query;
   expect(q.name).toBe("Cursecarver");
   expect(q.filters.misc_filters.filters.corrupted.option).toBe("true");
+});
+test("corrupted unique uses the displayed roll, not the original value in parentheses", () => {
+  const { filters } = parse(`Item Class: Body Armours
+Rarity: Unique
+Bristleboar
+Leather Vest
+--------
+Item Level: 79
+--------
+{ Unique Modifier }
+51(50)% reduced Evasion Rating
+{ Unique Modifier }
++41(40-60) to maximum Life
+{ Unique Modifier }
+Every Rage also grants 1.12(1) Life Regeneration per second
+{ Unique Modifier }
+Gain 6(5) Rage when Hit by an Enemy
+{ Unique Modifier }
+Gain 29(30) Rage when Critically Hit by an Enemy
+{ Unique Modifier }
++16(15-20) to Maximum Rage
+--------
+Corrupted`);
+  const mods = filters.filter((f) => f.tag === "explicit");
+  expect(mods.map((f) => [f.id, f.min])).toEqual([
+    ["explicit.stat_2106365538", -51],
+    ["explicit.stat_3299347043", 41],
+    ["explicit.stat_990861711", 1.12],
+    ["explicit.stat_3292710273", 6],
+    ["explicit.stat_1466716929", 29],
+    ["explicit.stat_1181501418", 16],
+  ]);
+  expect(mods.map((f) => f.roll)).toEqual([
+    undefined,
+    5,
+    undefined,
+    undefined,
+    undefined,
+    20,
+  ]);
+  expect(mods[3]).toMatchObject({
+    label: "Gain 6 Rage when Hit by an Enemy",
+    detail: "Gain 6(5) Rage when Hit by an Enemy",
+  });
+  expect(tradeQuery(mods).query.stats).toMatchObject([
+    {
+      filters: mods.map(({ id, min }) => ({ id, value: { min } })),
+    },
+  ]);
+});
+test("unscalable unique affinities can be selected independently in Trade", () => {
+  const { filters } = parse(`Item Class: Jewels
+Rarity: Unique
+Pale Sovereign's Demand
+Diamond
+--------
+Limited to: 1
+--------
+Item Level: 82
+--------
+{ Unique Modifier }
+Grants Lesser Assault Affinity(...) — Unscalable Value
+{ Unique Modifier }
+Grants Moderate Gelid Affinity(...) — Unscalable Value
+--------
+Her endeavours to halt the Waking Decay demanded blood,
+and the nations fell over themselves to answer her call.
+Each offering was a new thread to unravel the Flaw of Flesh,
+though treading new ground does result in some failures...
+--------
+Place into an allocated Jewel Socket on the Passive Skill Tree. Right click to remove from the Socket.`);
+  let rows = similar(filters, false);
+  const ids = ["explicit.stat_1867001943|15", "explicit.stat_3850797892|6"];
+  expect(rows.filter((f) => f.group === "stat").map((f) => f.label)).toEqual([
+    "Grants Lesser Assault Affinity",
+    "Grants Moderate Gelid Affinity",
+  ]);
+  const toggle = (id: string, enabled: boolean) => {
+    rows = editFilter(
+      rows,
+      rows.findIndex((f) => f.id === id),
+      { enabled },
+    );
+  };
+  const query = () =>
+    JSON.parse(new URL(tradeURL(rows, "Standard")).searchParams.get("q")!).query
+      .stats[0].filters;
+  expect(query()).toEqual([]);
+  for (const id of ids) toggle(id, true);
+  expect(query()).toEqual(
+    ids.map((id) => ({ id, value: {}, disabled: false })),
+  );
+  toggle(ids[0], false);
+  expect(query()).toEqual([{ id: ids[1], value: {}, disabled: false }]);
+});
+test("explicit Trade templates survive advanced copy annotations on unique items", () => {
+  const missed = stats.filter(({ id, text }) => {
+    if (!id.startsWith("explicit.")) return false;
+    const line =
+      text.replaceAll("#", "13(12)") +
+      (id.includes("|") ? "(...) — Unscalable Value" : "");
+    const { filters } = parse(`Item Class: Jewels
+Rarity: Unique
+Test Jewel
+Diamond
+--------
+Item Level: 80
+--------
+{ Unique Modifier }
+${line}`);
+    return !filters.some((f) => f.alternatives?.includes(id));
+  });
+  expect(missed).toEqual([]);
+});
+test("fixed conditions are not averaged into rolls or confused with different thresholds", () => {
+  expect(
+    modifier("4(3-6)% increased Attack Speed per 10 Dexterity", "explicit"),
+  ).toMatchObject({ id: "explicit.stat_889691035", min: 4 });
+  expect(
+    modifier("4% increased Attack Speed per 20 Dexterity", "explicit"),
+  ).toMatchObject({ id: "explicit.stat_720908147", min: 4 });
+  expect(
+    modifier("4% increased Attack Speed per 27 Dexterity", "explicit").id,
+  ).toBe("");
+  expect(modifier("8% reduced Charm Charges used", "explicit")).toMatchObject({
+    id: "explicit.stat_1570770415",
+    min: 8,
+  });
+});
+test("a multiline unique option stays within its modifier block", () => {
+  const first = "Passives in Radius of Ritual Cadence(...) can be Allocated";
+  const second = "without being connected to your tree";
+  const jewel = `Item Class: Jewels
+Rarity: Unique
+From Nothing
+Diamond
+--------
+Item Level: 82
+--------
+{ Unique Modifier }
+${first}
+${second}
+{ Unique Modifier }
++15 to maximum Life`;
+  const { parsed, blocks } = parseDescription(jewel);
+  expect(blocks.map((b) => b.lines)).toEqual([
+    [first, second],
+    ["+15 to maximum Life"],
+  ]);
+  expect(
+    parsed.filters.filter((f) => f.tag === "explicit").map((f) => f.id),
+  ).toEqual(["explicit.stat_2422708892|11230", "explicit.stat_3299347043"]);
+  const split = parse(jewel.replace(second, "{ Unique Modifier }\n" + second));
+  expect(split.filters.some((f) => f.id.includes("|11230"))).toBe(false);
 });
 test("rare weapon DPS and user filter selection", () => {
   const p = parse(`Item Class: Bows
@@ -113,8 +277,9 @@ Sanctified`);
   });
   expect(
     JSON.parse(
-      new URL(tradeURL(belt.filters, "Standard", undefined, "securable"))
-        .searchParams.get("q")!,
+      new URL(
+        tradeURL(belt.filters, "Standard", undefined, "securable"),
+      ).searchParams.get("q")!,
     ).query.status,
   ).toEqual({ option: "securable" });
   const tablet = parse(`Item Class: Tablets

@@ -80,8 +80,25 @@ const categories = new Map(
 );
 const byText = new Map<string, string[]>();
 const variants = new Map<string, string>();
+// Some Trade templates mix rolls with fixed conditions, e.g. per 10 vs 20 Dexterity.
+const conditional = new Map<string, string[]>();
+const slot = new RegExp(num.source + "|#", "g");
+const multiline = new Map<string, number>();
 for (const stat of stats) {
-  const k = stat.id.split(".")[0] + "|" + key(stat.text);
+  const prefix = stat.id.split(".")[0] + "|";
+  const template = key(stat.text);
+  const k = prefix + template;
+  if (stat.text.includes("\n")) {
+    const lines = stat.text.split("\n");
+    const first = prefix + key(lines[0]).replace(num, "#");
+    multiline.set(first, Math.max(lines.length, multiline.get(first) ?? 0));
+  }
+  if (!byText.has(k) && template.includes("#") && /\d/.test(template)) {
+    const shape = prefix + template.replace(num, "#");
+    const candidates = conditional.get(shape) ?? [];
+    candidates.push(template);
+    conditional.set(shape, candidates);
+  }
   const ids = byText.get(k) ?? [];
   if (!ids.includes(stat.id)) ids.push(stat.id);
   byText.set(k, ids);
@@ -92,11 +109,43 @@ for (const stat of stats) {
     ids.every((id) => !id.includes("|")) &&
     stat.text.split("#").length === 2
   )
-    variants.set(key(stat.text), stat.text);
+    variants.set(template, stat.text);
 }
+function matchStat(label: string, tag: string) {
+  const prefix = tag + "|";
+  const exact = byText.get(prefix + label);
+  if (exact) return { ids: exact, template: label, nums: [] };
+  const numbers = label.match(num) ?? [];
+  const template = label.replace(num, "#");
+  // In "-# seconds" the minus belongs to the template, not the roll.
+  if (/^-\d/.test(label)) {
+    const ids = byText.get(prefix + "-" + template);
+    if (ids)
+      return {
+        ids,
+        template: "-" + template,
+        nums: numbers.map((n, i) => (i === 0 ? -Number(n) : Number(n))),
+      };
+  }
+  for (const candidate of conditional.get(prefix + template) ?? []) {
+    const slots = candidate.match(slot)!;
+    if (slots.every((s, i) => s === "#" || s === numbers[i]))
+      return {
+        ids: byText.get(prefix + candidate),
+        template: candidate,
+        nums: numbers.filter((_, i) => slots[i] === "#").map(Number),
+      };
+  }
+  return {
+    ids: byText.get(prefix + template),
+    template,
+    nums: numbers.map(Number),
+  };
+}
+const unscalable = / — Unscalable Value$/gim;
 export function withoutSource(line: string) {
   return line
-    .replace(/ — Unscalable Value$/i, "")
+    .replace(unscalable, "")
     .replace(
       /(?: \((?:implicit|rune|enchant|desecrated|fractured|crafted|augmented)\))+$/i,
       "",
@@ -106,23 +155,31 @@ export function modifier(line: string, tag: string): Filter {
   const range = line.match(
     /([+-]?\d+(?:\.\d+)?)\(([+-]?\d+(?:\.\d+)?)-([+-]?\d+(?:\.\d+)?)\)/,
   );
-  const stripped = line.replace(rollRange, "");
-  let label = withoutSource(stripped)
+  // Advanced copy shows the original value after a corrupted roll and
+  // "(...)" after an option. Neither is a second searchable value.
+  const stripped = line
+    .replace(rollRange, "")
+    .replace(/(?<=\d)\([+-]?\d+(?:\.\d+)?\)|\((?:\.\.\.|…)\)/g, "")
+    .replace(unscalable, "")
+    .trim();
+  const label = withoutSource(stripped)
     .replace(
       /^Bow Attacks fire an additional Arrow$/i,
       "Bow Attacks fire 1 additional Arrows",
     )
     .replace(/^Has (\d+) Charm Slots$/i, "Has $1 Charm Slot");
-  const neg = /^(Lose |.*\breduced )/i.test(label);
-  if (neg)
-    label = label
-      .replace(/^Lose /i, "Gain ")
-      .replace(/\breduced /i, "increased ");
-  let ids = byText.get(tag + "|" + key(label));
-  const nums = (label.match(num) ?? []).map(Number);
-  const template = key(label.replace(num, "#"));
-  if (!ids) ids = byText.get(tag + "|" + template);
-  else nums.length = 0;
+  const normalized = key(label);
+  const direct = matchStat(normalized, tag);
+  // Trade has its own reduced/loss stats as well as inverted gain stats.
+  const neg = !direct.ids && /^lose |\breduced /.test(normalized);
+  const { ids, template, nums } = neg
+    ? matchStat(
+        normalized
+          .replace(/^lose /, "gain ")
+          .replace(/\breduced /, "increased "),
+        tag,
+      )
+    : direct;
   const value = nums.length
     ? (nums.reduce((a, b) => a + b, 0) / nums.length) * (neg ? -1 : 1)
     : undefined;
@@ -143,6 +200,7 @@ export function modifier(line: string, tag: string): Filter {
   const affixKey =
     isAffix(tag) &&
     nums.length === 1 &&
+    !/\d|\breduced |^lose |^-#/.test(template) &&
     (ids || byText.has("explicit|" + template)) &&
     !ids?.some((id) => id.includes("|")) &&
     !/\b(more|less)\b/i.test(template)
@@ -163,6 +221,30 @@ export function modifier(line: string, tag: string): Filter {
     roll,
     enabled: !!ids && ids.length === 1 && !variant,
   };
+}
+
+function readModifier(
+  lines: string[],
+  i: number,
+  tag: string,
+  unique: boolean,
+) {
+  const line = lines[i];
+  const f = modifier(line, tag);
+  // A single Trade option can span several clipboard lines. Only consume
+  // a continuation on a full catalogue match within this modifier.
+  if (unique) {
+    const first = tag + "|" + key(withoutSource(f.label)).replace(num, "#");
+    const count = multiline.get(first) ?? 1;
+    for (let n = Math.min(count, lines.length - i); n > 1; n--) {
+      const part = lines.slice(i, i + n);
+      if (part.some((s) => !s || s.startsWith("{") || s.startsWith("---")))
+        continue;
+      const combined = modifier(part.join("\n"), tag);
+      if (combined.id) return { filter: combined, sourceLines: part };
+    }
+  }
+  return { filter: f, sourceLines: [line] };
 }
 
 export type ModifierBlock = {
@@ -440,8 +522,9 @@ export function parseDescription(text: string) {
     let header: ReturnType<typeof modHeader> | undefined;
     let block: ModifierBlock | undefined;
     const mods: Filter[] = [];
-    for (const rawLine of input.split("\n")) {
-      const line = rawLine.trim();
+    const lines = input.split("\n").map((line) => line.trim());
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
       if (line.startsWith("---")) {
         header = undefined;
         block = undefined;
@@ -475,7 +558,7 @@ export function parseDescription(text: string) {
       ].map((m) => m[1].toLowerCase());
       const tag =
         suffixTags.at(-1) ??
-        (line.startsWith("Grants Skill:")
+        (line.startsWith("Grants Skill: Level ")
           ? "skill"
           : (header?.tag ?? "explicit"));
       if (names.includes(line)) continue;
@@ -500,11 +583,17 @@ export function parseDescription(text: string) {
         enchant:
           suffixTags.includes("enchant") || header?.flags?.enchant || undefined,
       };
-      const f = modifier(line, tag);
+      const { filter: f, sourceLines } = readModifier(
+        lines,
+        i,
+        tag,
+        rarity === "Unique",
+      );
+      i += sourceLines.length - 1;
       f.tiers = header?.tiers?.slice();
       // Trade may merge identical lines. Keep their physical origin for crafting.
       if (block) {
-        block.lines.push(line);
+        block.lines.push(...sourceLines);
         block.flags = {
           crafted: block.flags?.crafted || lineFlags.crafted,
           fractured: block.flags?.fractured || lineFlags.fractured,
@@ -519,7 +608,7 @@ export function parseDescription(text: string) {
         tag !== "explicit" ||
         (known.has(line) && line !== "Sanctified")
       ) {
-        blocks.push({ tag, flags: lineFlags, lines: [line] });
+        blocks.push({ tag, flags: lineFlags, lines: sourceLines });
       }
       if (
         f.id ||
