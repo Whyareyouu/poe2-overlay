@@ -71,7 +71,7 @@ Gain 29(30) Rage when Critically Hit by an Enemy
 Corrupted`);
   const mods = filters.filter((f) => f.tag === "explicit");
   expect(mods.map((f) => [f.id, f.min])).toEqual([
-    ["explicit.stat_2106365538", -51],
+    ["explicit.stat_124859000", -51],
     ["explicit.stat_3299347043", 41],
     ["explicit.stat_990861711", 1.12],
     ["explicit.stat_3292710273", 6],
@@ -147,10 +147,10 @@ test("explicit Trade templates survive advanced copy annotations on unique items
     const line =
       text.replaceAll("#", "13(12)") +
       (id.includes("|") ? "(...) — Unscalable Value" : "");
-    const { filters } = parse(`Item Class: Jewels
+    const { filters } = parse(`Item Class: Rings
 Rarity: Unique
-Test Jewel
-Diamond
+Test Ring
+Gold Ring
 --------
 Item Level: 80
 --------
@@ -297,5 +297,188 @@ Item Level: 80
   expect(uses).toMatchObject({ min: 7, enabled: true });
   expect(loosen(tablet.filters, true).find((f) => f.id === uses?.id)?.min).toBe(
     7,
+  );
+});
+test("local, jewel, flask, charm and global Trade stat variants follow item class", () => {
+  const thunderstep = parse(`Item Class: Boots
+Rarity: Unique
+Thunderstep
+Studded Boots
+--------
+Evasion Rating: 202 (augmented)
+--------
+Requires: Level 28, 39 Dex
+--------
+Item Level: 82
+--------
+Grants Skill: Level 19 Thunderous Impact
+--------
+{ Unique Modifier — Speed }
+17(15-25)% increased Movement Speed
+{ Unique Modifier — Evasion }
+98(80-100)% increased Evasion Rating
+{ Unique Modifier — Attribute }
++15(10-15) to Dexterity
+{ Unique Modifier — Elemental, Lightning, Resistance }
++34(30-50)% to Lightning Resistance
+{ Unique Modifier }
+Skills which leap into the air Trigger Thunderous Impact when you land — Unscalable Value`);
+  expect(
+    thunderstep.filters.find(
+      (f) => f.label === "98% increased Evasion Rating",
+    ),
+  ).toMatchObject({
+    id: "explicit.stat_124859000",
+    min: 98,
+    roll: 90,
+  });
+
+  const gloves = parse(`Item Class: Gloves
+Rarity: Rare
+Storm Grip
+Velvet Gloves
+--------
+Armour: 40 (augmented)
+Evasion Rating: 55 (augmented)
+Energy Shield: 35 (augmented)
+--------
+Item Level: 80
+--------
++20 to Armour
+45% increased Armour
++25 to Evasion Rating
+60% increased Evasion Rating
++15 to maximum Energy Shield
+12% increased Attack Speed
++110 to Accuracy Rating
+10% increased Block chance`);
+  expect(
+    Object.fromEntries(
+      gloves.filters.filter((f) => f.tag === "explicit").map((f) => [f.label, f.id]),
+    ),
+  ).toEqual({
+    "+20 to Armour": "explicit.stat_3484657501",
+    "45% increased Armour": "explicit.stat_1062208444",
+    "+25 to Evasion Rating": "explicit.stat_53045048",
+    "60% increased Evasion Rating": "explicit.stat_124859000",
+    "+15 to maximum Energy Shield": "explicit.stat_4052037485",
+    "12% increased Attack Speed": "explicit.stat_681332047",
+    "+110 to Accuracy Rating": "explicit.stat_803737631",
+    "10% increased Block chance": "explicit.stat_4147897060",
+  });
+
+  const shield = parse(`Item Class: Shields
+Rarity: Rare
+Aegis Wall
+Tower Shield
+--------
+Block Chance: 32% (augmented)
+Armour: 240 (augmented)
+--------
+Item Level: 80
+--------
+30% increased Block chance
++40 to Armour (rune)`);
+  expect(
+    shield.filters
+      .filter((f) => f.group === "stat" && f.tag !== "pseudo")
+      .map((f) => [f.label, f.id]),
+  ).toEqual([
+    ["30% increased Block chance", "explicit.stat_2481353198"],
+    ["+40 to Armour (rune)", "rune.stat_3484657501"],
+  ]);
+
+  const bow = parse(`Item Class: Bows
+Rarity: Rare
+Wind Song
+Dualstring Bow
+--------
+Physical Damage: 50-100
+Attacks per Second: 1.40
+--------
+Item Level: 80
+--------
+Culling Strike (implicit)
+--------
+14% increased Attack Speed
++180 to Accuracy Rating
+10% increased Attack Speed (rune)`);
+  expect(
+    bow.filters
+      .filter((f) => f.group === "stat" && f.tag !== "pseudo")
+      .map((f) => [f.label, f.id]),
+  ).toEqual([
+    ["Culling Strike (implicit)", "implicit.stat_1574531783"],
+    ["14% increased Attack Speed", "explicit.stat_210067635"],
+    ["+180 to Accuracy Rating", "explicit.stat_691932474"],
+    ["10% increased Attack Speed (rune)", "rune.stat_210067635"],
+  ]);
+
+  const ring = parse(`Item Class: Rings
+Rarity: Rare
+Dusk Band
+Gold Ring
+--------
+Item Level: 80
+--------
++30 to Armour
+20% increased Armour
++40 to Evasion Rating
+25% increased Evasion Rating
++25 to maximum Energy Shield
+8% increased Attack Speed
++120 to Accuracy Rating
+Recover 2% of maximum Mana on Kill
++1 Charm Slot (rune)`);
+  expect(
+    Object.fromEntries(
+      ring.filters
+        .filter((f) => f.group === "stat" && f.tag !== "pseudo")
+        .map((f) => [f.label, f.id]),
+    ),
+  ).toEqual({
+    "+30 to Armour": "explicit.stat_809229260",
+    "20% increased Armour": "explicit.stat_2866361420",
+    "+40 to Evasion Rating": "explicit.stat_2144192055",
+    "25% increased Evasion Rating": "explicit.stat_2106365538",
+    "+25 to maximum Energy Shield": "explicit.stat_3489782002",
+    "8% increased Attack Speed": "explicit.stat_681332047",
+    "+120 to Accuracy Rating": "explicit.stat_803737631",
+    "Recover 2% of maximum Mana on Kill": "explicit.stat_1030153674",
+    "+1 Charm Slot (rune)": "rune.stat_554899692",
+  });
+
+  const jewel = parse(`Item Class: Jewels
+Rarity: Rare
+Mind Shard
+Sapphire
+--------
+Item Level: 80
+--------
+Recover 2% of maximum Mana on Kill`);
+  expect(jewel.filters.find((f) => f.tag === "explicit")?.id).toBe(
+    "explicit.stat_1604736568",
+  );
+
+  const flask = parse(`Item Class: Life Flasks
+Rarity: Magic
+Enduring Ultimate Life Flask
+--------
+Item Level: 80
+--------
+30% increased Duration`);
+  expect(flask.filters.find((f) => f.tag === "explicit")?.id).toBe(
+    "explicit.stat_1256719186",
+  );
+
+  const charm = parse(`Item Class: Charms
+Rarity: Magic
+Enduring Thawing Charm
+--------
+Item Level: 80
+--------
+25% increased Duration`);
+  expect(charm.filters.find((f) => f.tag === "explicit")?.id).toBe(
+    "explicit.stat_2541588185",
   );
 });

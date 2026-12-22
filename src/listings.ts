@@ -139,6 +139,11 @@ function stats(item: TradeItem) {
     )
       for (const [id, n] of Object.entries(actual)) if (n) values.set(id, n);
   }
+  const modCtx = {
+    armour: values.has("ar") || values.has("ev") || values.has("es"),
+    shield: values.has("block"),
+    attackWeapon: values.has("aps"),
+  };
   for (const tag of [
     "explicit",
     "implicit",
@@ -154,7 +159,7 @@ function stats(item: TradeItem) {
       const description = typeof m === "string" ? m : m?.description;
       if (typeof description !== "string") continue;
       const line = plainText(description);
-      const f = modifier(line, tag);
+      const f = modifier(line, tag, modCtx);
       if (typeof m !== "string" && Array.isArray(m.mods)) {
         f.tiers = m.mods.flatMap((mod) =>
           typeof mod?.tier === "string" && /^[PS]\d+$/.test(mod.tier)

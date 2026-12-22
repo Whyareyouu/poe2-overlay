@@ -298,6 +298,44 @@ test("stale listings older than 7 days downgrade high reliability to medium", ()
   expect(cmp.estimate?.stale).toBe(8);
   expect(reliability(cmp.estimate!, false)).toBe("medium");
 });
+test("compare matches local armour stat IDs on listings without hashes", () => {
+  const boots = parse(`Item Class: Boots
+Rarity: Unique
+Thunderstep
+Studded Boots
+--------
+Evasion Rating: 202 (augmented)
+--------
+Item Level: 82
+--------
+{ Unique Modifier — Evasion }
+98(80-100)% increased Evasion Rating`);
+  const rows = boots.filters.map((f) => ({
+    ...f,
+    enabled: f.id === "explicit.stat_124859000",
+  }));
+  const cmp = compare(
+    {
+      id: "boots",
+      at: 1,
+      listings: [
+        {
+          item: {
+            properties: [{ name: "Evasion Rating", values: [["202", 1]] }],
+            explicitMods: ["98% increased Evasion Rating"],
+          },
+          listing: { price: { amount: 25, currency: "exalted" } },
+        },
+      ],
+    },
+    boots,
+    rows,
+    book,
+  );
+  expect(cmp.offers[0].matched).toBe(1);
+  expect(cmp.offers[0].delta).toBe(0);
+  expect(cmp.estimate?.value).toBe(25);
+});
 test.runIf(process.env.TRADE_LIVE === "1")(
   "live Standard listing search",
   async () => {

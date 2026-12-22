@@ -111,15 +111,93 @@ for (const stat of stats) {
   )
     variants.set(template, stat.text);
 }
-function matchStat(label: string, tag: string) {
+export type ModifierContext = {
+  armour?: boolean;
+  shield?: boolean;
+  attackWeapon?: boolean;
+  jewel?: boolean;
+  flask?: boolean;
+  charm?: boolean;
+};
+
+const armourClasses = new Set([
+  "Body Armours",
+  "Boots",
+  "Gloves",
+  "Helmets",
+  "Shields",
+  "Bucklers",
+  "Foci",
+]);
+const shieldClasses = new Set(["Shields", "Bucklers"]);
+const attackWeaponClasses = new Set([
+  "Bows",
+  "Crossbows",
+  "Quarterstaves",
+  "Spears",
+  "Talismans",
+  "One Hand Maces",
+  "Two Hand Maces",
+  "One Hand Axes",
+  "Two Hand Axes",
+  "One Hand Swords",
+  "Two Hand Swords",
+  "Daggers",
+  "Claws",
+  "Flails",
+  "Traps",
+]);
+const armourLocalTemplates = new Set([
+  "#% increased armour",
+  "# to armour",
+  "#% increased evasion rating",
+  "# to evasion rating",
+  "# to maximum energy shield",
+]);
+const shieldLocalTemplates = new Set(["#% increased block chance"]);
+const weaponLocalTemplates = new Set([
+  "#% increased attack speed",
+  "# to accuracy rating",
+  "culling strike",
+]);
+
+function lookupStat(prefix: string, template: string, ctx?: ModifierContext) {
+  if (ctx) {
+    if (
+      (ctx.armour && armourLocalTemplates.has(template)) ||
+      (ctx.shield && shieldLocalTemplates.has(template)) ||
+      (ctx.attackWeapon && weaponLocalTemplates.has(template))
+    ) {
+      const local = byText.get(prefix + template + " (local)");
+      if (local) return local;
+    }
+    if (ctx.jewel) {
+      const jewel = byText.get(prefix + template + " (jewel)");
+      if (jewel) return jewel;
+    }
+    if (ctx.flask) {
+      const flask = byText.get(prefix + template + " (flask)");
+      if (flask) return flask;
+    }
+    if (ctx.charm) {
+      const charm = byText.get(prefix + template + " (charm)");
+      if (charm) return charm;
+    }
+  }
+  return (
+    byText.get(prefix + template) ?? byText.get(prefix + template + " (global)")
+  );
+}
+
+function matchStat(label: string, tag: string, ctx?: ModifierContext) {
   const prefix = tag + "|";
-  const exact = byText.get(prefix + label);
+  const exact = lookupStat(prefix, label, ctx);
   if (exact) return { ids: exact, template: label, nums: [] };
   const numbers = label.match(num) ?? [];
   const template = label.replace(num, "#");
   // In "-# seconds" the minus belongs to the template, not the roll.
   if (/^-\d/.test(label)) {
-    const ids = byText.get(prefix + "-" + template);
+    const ids = lookupStat(prefix, "-" + template, ctx);
     if (ids)
       return {
         ids,
@@ -131,13 +209,13 @@ function matchStat(label: string, tag: string) {
     const slots = candidate.match(slot)!;
     if (slots.every((s, i) => s === "#" || s === numbers[i]))
       return {
-        ids: byText.get(prefix + candidate),
+        ids: lookupStat(prefix, candidate, ctx),
         template: candidate,
         nums: numbers.filter((_, i) => slots[i] === "#").map(Number),
       };
   }
   return {
-    ids: byText.get(prefix + template),
+    ids: lookupStat(prefix, template, ctx),
     template,
     nums: numbers.map(Number),
   };
@@ -151,7 +229,11 @@ export function withoutSource(line: string) {
       "",
     );
 }
-export function modifier(line: string, tag: string): Filter {
+export function modifier(
+  line: string,
+  tag: string,
+  ctx?: ModifierContext,
+): Filter {
   const range = line.match(
     /([+-]?\d+(?:\.\d+)?)\(([+-]?\d+(?:\.\d+)?)-([+-]?\d+(?:\.\d+)?)\)/,
   );
@@ -169,7 +251,7 @@ export function modifier(line: string, tag: string): Filter {
     )
     .replace(/^Has (\d+) Charm Slots$/i, "Has $1 Charm Slot");
   const normalized = key(label);
-  const direct = matchStat(normalized, tag);
+  const direct = matchStat(normalized, tag, ctx);
   // Trade has its own reduced/loss stats as well as inverted gain stats.
   const neg = !direct.ids && /^lose |\breduced /.test(normalized);
   const { ids, template, nums } = neg
@@ -178,6 +260,7 @@ export function modifier(line: string, tag: string): Filter {
           .replace(/^lose /, "gain ")
           .replace(/\breduced /, "increased "),
         tag,
+        ctx,
       )
     : direct;
   const value = nums.length
@@ -228,9 +311,10 @@ function readModifier(
   i: number,
   tag: string,
   unique: boolean,
+  ctx?: ModifierContext,
 ) {
   const line = lines[i];
-  const f = modifier(line, tag);
+  const f = modifier(line, tag, ctx);
   // A single Trade option can span several clipboard lines. Only consume
   // a continuation on a full catalogue match within this modifier.
   if (unique) {
@@ -240,7 +324,7 @@ function readModifier(
       const part = lines.slice(i, i + n);
       if (part.some((s) => !s || s.startsWith("{") || s.startsWith("---")))
         continue;
-      const combined = modifier(part.join("\n"), tag);
+      const combined = modifier(part.join("\n"), tag, ctx);
       if (combined.id) return { filter: combined, sourceLines: part };
     }
   }
@@ -518,6 +602,23 @@ export function parseDescription(text: string) {
     field(eq, id, label, v, true);
   let hasFracturedMod = false;
   if (item.identified && rarity !== "Gem" && !uncut) {
+    const itemClass = item.itemClass?.trim() ?? "";
+    const modCtx: ModifierContext = {
+      armour:
+        armourClasses.has(itemClass) ||
+        item.stats.armour != null ||
+        item.stats.evasionRating != null ||
+        item.stats.energyShield != null,
+      shield:
+        shieldClasses.has(itemClass) ||
+        item.blockChance != null ||
+        /^Block Chance: \d+%/m.test(input),
+      attackWeapon:
+        attackWeaponClasses.has(itemClass) || item.attacksPerSecond != null,
+      jewel: itemClass === "Jewels",
+      flask: /Flasks$/i.test(itemClass),
+      charm: itemClass === "Charms",
+    };
     const known = new Set(item.affixes);
     let header: ReturnType<typeof modHeader> | undefined;
     let block: ModifierBlock | undefined;
@@ -588,6 +689,7 @@ export function parseDescription(text: string) {
         i,
         tag,
         rarity === "Unique",
+        modCtx,
       );
       i += sourceLines.length - 1;
       f.tiers = header?.tiers?.slice();

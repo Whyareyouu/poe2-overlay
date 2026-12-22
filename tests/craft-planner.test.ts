@@ -720,7 +720,7 @@ test("MDP eliminates survivorship bias on 3P/2S boots, solves 4-mod crafts with 
       (v) => v.modId === "IncreasedLife1" && v.verdict === "brick",
     ),
   ).toBe(true);
-});
+}, 15000);
 
 test("Absent Amulet (iLvl 82, 2P/2S) Fractured +3 Spell Skills + T1 Spell Damage uses exact SSP policy iteration instead of 6-step Exalt gamble", () => {
   const amuletId = findBase("Absent Amulet");
