@@ -33,6 +33,7 @@ app
       currency: "Auto",
       tradeStatus: "available",
       ritual: true,
+      warSpoils: true,
       seer: true,
       expedition: true,
       startup: false,
@@ -486,6 +487,9 @@ app
         await press('document.querySelector("dialog button").click()');
         await click("Оверлей");
         await check('document.body.innerText.includes("Распознавание наград")');
+        await check(
+          '[...document.querySelectorAll("label")].some(el => el.innerText.includes("War Spoils") && el.querySelector("input")?.checked)',
+        );
         await click("Оценка");
         await check('document.body.innerText.includes("StashSage")');
         await check(
@@ -932,7 +936,7 @@ Item Level: 81
         { x: 0.4, y: 0.4, count: 1, name: "Cursecarver" },
         { x: 0.5, y: 0.4, count: 1, name: "Chaos Orb" },
         { x: 0.6, y: 0.4, count: 2, name: "Exalted Orb" },
-        { x: 0.7, y: 0.4, count: 0, name: "" },
+        { x: 0.7, y: 0.4, count: 1, name: "Hoghunt" }, // Recognized, absent from the price book.
       ],
     });
     await new Promise((resolve) => setTimeout(resolve, 150));
@@ -953,22 +957,25 @@ Item Level: 81
     await capture("reward-icons");
     await checkDismiss("[data-best=true]");
     const worker = utilityProcess.fork(join(root, "out/scanner.cjs"));
-    const scene = new PNG({ width: 2560, height: 1440 });
-    const anchor = PNG.sync.read(
-      readFileSync(join(root, "data/expedition.png")),
-    );
-    PNG.bitblt(anchor, scene, 0, 0, anchor.width, anchor.height, 563, 128);
-    const result = once(worker, "message");
-    worker.postMessage({
-      id: 1,
-      dir: join(root, "data"),
-      image: PNG.sync.write(scene).toString("base64"),
-      settings,
-    });
-    const [response] = await result;
-    console.log(response);
+    for (const [file, x, y, title] of [
+      ["expedition.png", 563, 128, "Runeshape Combinations"],
+      ["war-spoils.png", 420, 251, "War Spoils"],
+    ]) {
+      const scene = new PNG({ width: 2560, height: 1440 });
+      const anchor = PNG.sync.read(readFileSync(join(root, "data", file)));
+      PNG.bitblt(anchor, scene, 0, 0, anchor.width, anchor.height, x, y);
+      const result = once(worker, "message");
+      worker.postMessage({
+        id: 1,
+        dir: join(root, "data"),
+        image: PNG.sync.write(scene).toString("base64"),
+        settings,
+      });
+      const [response] = await result;
+      console.log(response);
+      assert.equal(response.title, title);
+    }
     worker.kill();
-    assert.equal(response.title, "Runeshape Combinations");
     clearTimeout(timeout);
     app.exit(0);
   })

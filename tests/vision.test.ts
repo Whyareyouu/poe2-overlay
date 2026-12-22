@@ -190,6 +190,45 @@ test("Ritual grid, stack counts, tiered currencies, greyed omens, controller mod
   expect(ctrlRes.hits.map((h) => h.name)).toContain("Divine Orb");
 });
 
+test("War Spoils scans all 12 rows and keeps separate prices for identical weapons", async () => {
+  const img = scene();
+  // Off-centre panel, with the supplied screenshot's title and grid offsets.
+  paste(img, "data/war-spoils.png", 420, 251);
+  const left = 71;
+  const top = 307;
+  draw(img, "Hoghunt", left, top);
+  draw(img, "Hoghunt", left, top + 4 * cell);
+  draw(img, "Chober Chaber", left + 2 * cell, top + 8 * cell);
+  draw(img, "Divine Orb", left + 11 * cell, top + 11 * cell);
+  draw(img, "Chaos Orb", left + 12 * cell, top);
+  const buffer = PNG.sync.write(img);
+  const result = await scan(
+    buffer,
+    "data",
+    { ...defaults, ritual: false, seer: false },
+    ref,
+  );
+  expect(result.title).toBe("War Spoils");
+  expect(result.hits.map((h) => h.name)).toEqual([
+    "Hoghunt",
+    "Hoghunt",
+    "Chober Chaber",
+    "Divine Orb",
+  ]);
+  expect(result.hits[0].y * img.height).toBeCloseTo(top + Math.round(4 * cell) - 15);
+  expect(result.hits[1].y * img.height).toBeCloseTo(top + Math.round(8 * cell) - 15);
+  expect(result.hits[2].x).toBeCloseTo((left + 3 * cell) / img.width, 3);
+  expect(result.hits[2].y).toBeCloseTo((top + 12 * cell - 15) / img.height, 3);
+
+  const disabled = await scan(
+    buffer,
+    "data",
+    { ...defaults, warSpoils: false },
+    ref,
+  );
+  expect(disabled).toEqual({ title: "", hits: [] });
+});
+
 test("Ritual occluder hides items covered by tooltip without phantom matches", async () => {
   const img = scene();
   paste(img, "data/ritual.png", 890, 1061);

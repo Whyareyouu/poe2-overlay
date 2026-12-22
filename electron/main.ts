@@ -300,7 +300,7 @@ function ensureScanner() {
     if (result.error || !result.hits?.length) {
       message(
         result.error ||
-          "Награды не найдены. Убедитесь, что открыто окно Ритуала, Экспедиции или торговца.",
+          "Награды не найдены. Откройте окно Ритуала, War Spoils, Экспедиции или торговца и уберите курсор с предметов.",
         bounds,
       );
       return;

@@ -1355,7 +1355,7 @@ function selectPartition(
 }
 
 // ---------------------------------------------------------------------------
-// Core grid recognition engine (Ritual + Vendors)
+// Core grid recognition engine (Ritual, War Spoils, Vendors)
 // ---------------------------------------------------------------------------
 
 type ScoredCandidate = {
@@ -2522,7 +2522,23 @@ export async function scan(
   try {
     cv.cvtColor(frame, gray, cv.COLOR_RGBA2GRAY);
 
-    // 1. Ritual Favours (both Keyboard/Mouse at y=1061 and Controller at y=1117).
+    const scanRewards = async (
+      title: string,
+      left: number,
+      top: number,
+      rows: number,
+    ): Promise<ScanResult> => {
+      const cols = 12;
+      const bounds = cellBox(left, top, 0, 0, cols, rows, cell);
+      const result = await scanGridInternal(cv, frame, gray, ref, left, top, cols, rows, {
+        occluders: detectGridOccluders(cv, gray, bounds, dir),
+        pointer,
+        view,
+      });
+      return { title, ...result };
+    };
+
+    // Ritual Favours (both Keyboard/Mouse at y=1061 and Controller at y=1117).
     if (settings.ritual || settings.seer) {
       const kb = anchor(cv, gray, join(dir, "ritual.png"), 1061, 0.69, 0, 24);
       const ctrl = anchor(cv, gray, join(dir, "ritual.png"), 1117, 0.69, 0, 24);
@@ -2539,30 +2555,36 @@ export async function scan(
 
       if (best && !settings.ritual) return { title: "", hits: [] };
       if (best) {
-        const left = best.a.x - best.dx;
-        const top = best.a.y - best.dy;
-        const gridBox: Box = {
-          x: Math.round(left),
-          y: Math.round(top),
-          w: Math.round(cell * 12),
-          h: Math.round(cell * 10),
-        };
-        const occluders = detectGridOccluders(cv, gray, gridBox, dir);
-        const res = await scanGridInternal(cv, frame, gray, ref, left, top, 12, 10, {
-          step: cell,
-          occluders,
-          pointer,
-          view,
-        });
-        return {
-          title: "Ritual Favours",
-          hits: res.hits,
-          occluded: res.occluded,
-        };
+        return await scanRewards(
+          "Ritual Favours",
+          best.a.x - best.dx,
+          best.a.y - best.dy,
+          10,
+        );
       }
     }
 
-    // 2. Expedition (Runeshape Combinations — both Keyboard/Mouse y=128 and Controller y=280, full & clipped 75px).
+    // The title is 56 px above the 12x12 grid. Search all positions that
+    // leave room for the grid, regardless of where the panel is docked.
+    if (settings.warSpoils || settings.seer) {
+      const rows = 12;
+      const gridOffset = { x: -349, y: 56 };
+      const radius = Math.ceil((frame.rows - rows * cell - gridOffset.y) / 2);
+      const title = anchor(
+        cv, gray, join(dir, "war-spoils.png"), radius, 0.69, 0, radius,
+      );
+      if (title) {
+        if (!settings.warSpoils) return { title: "", hits: [] };
+        return await scanRewards(
+          "War Spoils",
+          title.x + gridOffset.x,
+          title.y + gridOffset.y,
+          rows,
+        );
+      }
+    }
+
+    // Expedition (Runeshape Combinations — both Keyboard/Mouse y=128 and Controller y=280, full & clipped 75px).
     if (settings.expedition) {
       const expFile = join(dir, "expedition.png");
       const candidates: { a: { x: number; y: number; score: number }; mode: UiMode }[] = [];
@@ -2598,7 +2620,7 @@ export async function scan(
       }
     }
 
-    // 3. Vendors & Nameless Seer (Nameless Seer, Expedition vendors Tujen/Dannig/Rog/Gwennen, Gamble & NPC merchants).
+    // Vendors & Nameless Seer (Nameless Seer, Expedition vendors Tujen/Dannig/Rog/Gwennen, Gamble & NPC merchants).
     if (settings.seer) {
       const vendor = await scanVendor(cv, frame, gray, dir, ref, view, pointer);
       if (vendor.hits.length > 0) return vendor;

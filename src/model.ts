@@ -19,6 +19,7 @@ export const defaults = {
   opacity: 0.97,
   floor: 0,
   ritual: true,
+  warSpoils: true,
   seer: true,
   expedition: true,
   startup: false,

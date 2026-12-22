@@ -113,7 +113,7 @@ export function Settings({
     }
   }
   const toggle = (
-    k: "seer" | "expedition" | "ritual" | "startup" | "advancedCopy",
+    k: "seer" | "expedition" | "ritual" | "warSpoils" | "startup" | "advancedCopy",
     label: string,
   ) => (
     <label className={s.check}>
@@ -226,6 +226,7 @@ export function Settings({
             </h2>
             <section className={s.options}>
               {toggle("ritual", "Ритуал")}
+              {toggle("warSpoils", "War Spoils")}
               {toggle("seer", "Торговцы и Nameless Seer")}
               {toggle("expedition", "Экспедиция")}
             </section>
