@@ -197,8 +197,10 @@ function restoreCraftAfterScan() {
   if (craftPinned && !craftHiddenForFocus) showCraftOverlay();
 }
 
+let checkingPending = false;
 function cancelPending() {
   revision++;
+  checkingPending = false;
   trade.cancel();
   waiting.delete(overlay);
   if (scanTimeout) {
@@ -298,11 +300,7 @@ function ensureScanner() {
     restoreCraftAfterScan();
     if (result.id !== revision) return;
     if (result.error || !result.hits?.length) {
-      message(
-        result.error ||
-          "Награды не найдены. Откройте окно Ритуала, War Spoils, Экспедиции или торговца и уберите курсор с предметов.",
-        bounds,
-      );
+      if (result.error) console.warn("scan:", result.error);
       return;
     }
     show(
@@ -336,7 +334,6 @@ function runScan(image: string, b: Bounds) {
   const id = revision;
   const task = ensureScanner();
   activeScan = { id, bounds: b };
-  show({ mode: "message", text: "Распознавание наград…", settings }, b);
   if (scanTimeout) clearTimeout(scanTimeout);
   scanTimeout = setTimeout(() => {
     scanTimeout = undefined;
@@ -685,7 +682,7 @@ function launch() {
         );
         return;
       }
-      if (kind === "item" && !current) return;
+      if (kind === "item" && !checkingPending) return;
       cancelPending();
       if (kind === "warning") {
         console.warn(error);
@@ -696,14 +693,11 @@ function launch() {
         console.info(settings.item, kind, error || "OK");
       if (error || !data) {
         restoreCraftAfterScan();
-        message(error, data ? data.bounds : undefined);
+        if (kind !== "item") message(error, data ? data.bounds : undefined);
         return;
       }
       if (kind === "checking") {
-        show(
-          { mode: "message", text: "Читаю описание предмета…", settings },
-          data.bounds,
-        );
+        checkingPending = true;
         return;
       }
       if (kind === "item" && data.text && data.bounds)

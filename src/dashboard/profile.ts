@@ -162,20 +162,33 @@ export const examples: Hero[] = [
   },
 ];
 export function artwork(base: string) {
-  const key = base.replace(/['’]/g, "").replaceAll(" ", "_");
-  return [
-    "Dualstring_Bow",
-    "Broadhead_Quiver",
-    "Hunter_Hood",
-    "Scouts_Vest",
-    "Drakeskin_Boots",
-    "Ruby_Ring",
-    "Jade_Amulet",
-    "Plate_Gauntlets",
-    "Exalted_Orb",
-    "Divine_Orb",
-    "Chaos_Orb",
-  ].includes(key)
-    ? "./dashboard/" + key + ".webp"
-    : undefined;
+  const primary = base.split(" + ")[0].trim();
+  const key = primary.replace(/['’]/g, "").replaceAll(" ", "_");
+  if (
+    [
+      "Dualstring_Bow",
+      "Broadhead_Quiver",
+      "Hunter_Hood",
+      "Scouts_Vest",
+      "Drakeskin_Boots",
+      "Ruby_Ring",
+      "Jade_Amulet",
+      "Plate_Gauntlets",
+      "Exalted_Orb",
+      "Divine_Orb",
+      "Chaos_Orb",
+    ].includes(key)
+  )
+    return "./dashboard/" + key + ".webp";
+  const plain = primary.replace(/^(?:Lesser|Greater|Perfect)\s+/i, "");
+  if (plain === "Exalted Orb") return "./dashboard/Exalted_Orb.webp";
+  if (plain === "Chaos Orb") return "./dashboard/Chaos_Orb.webp";
+  if (plain === "Divine Orb") return "./dashboard/Divine_Orb.webp";
+  if (plain === "Orb of Augmentation") return "./craft-art/augment.png";
+  if (plain === "Orb of Transmutation") return "./craft-art/transmute.png";
+  if (/^Omen of Whittling$/i.test(primary)) return "./craft-art/whittling.png";
+  if (/^Omen of /i.test(primary)) return "./craft-art/dextral.png";
+  if (/\b(?:Jawbone|Rib|Collarbone)\b/i.test(primary))
+    return "./craft-art/abyss.png";
+  return undefined;
 }

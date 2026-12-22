@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   Check,
-  Dices,
   ExternalLink,
   Play,
   Plus,
@@ -118,18 +117,6 @@ export function CraftPlanPanel({
   const activePlan =
     comparison?.byStrategy[session.selectedStrategy] ??
     comparison?.recommended[0];
-
-  const allMissingPrices = useMemo(() => {
-    const raw = [
-      ...(activePlan?.cost.missingItems ?? []),
-      ...(comparison?.all.flatMap((p) => p.cost.missingItems) ?? []),
-    ];
-    return [...new Set(raw)].slice(0, 8);
-  }, [activePlan, comparison]);
-
-  const missingBaseOnly = allMissingPrices.filter((m) =>
-    m.startsWith("База «"),
-  );
 
   const consumableByName = useMemo(
     () => new Map(consumables.map((c) => [c.name.toLowerCase(), c])),
@@ -395,20 +382,6 @@ export function CraftPlanPanel({
         </div>
       )}
 
-      {/* Missing Base Price CTA Banner */}
-      {plan &&
-        plan.status !== "met" &&
-        missingBaseOnly.length > 0 &&
-        session.limits.allowRestart && (
-          <button
-            type="button"
-            className="btn wl-missing-banner"
-            onClick={onOpenSettings}
-          >
-            Укажите цену базы для экономной стратегии →
-          </button>
-        )}
-
       {/* Empty Goal State */}
       {!hasGoals ? (
         <section className="panel wl-empty-plan">
@@ -477,10 +450,13 @@ export function CraftPlanPanel({
           {comparison && comparison.recommended.length > 0 && (
             <div className="wl-strat-grid" role="tablist" aria-label="Стратегия крафта">
               {(
-                ["balanced", "economical", "max_chance", "safe"] as StrategyId[]
+                ["balanced", "economical", "max_chance"] as StrategyId[]
               ).map((id) => {
                 const p = comparison.byStrategy[id];
-                const active = session.selectedStrategy === id;
+                const active =
+                  (session.selectedStrategy === "safe"
+                    ? "balanced"
+                    : session.selectedStrategy) === id;
                 return (
                   <button
                     key={id}
@@ -508,9 +484,7 @@ export function CraftPlanPanel({
                                   p.cost.expectedTotalCost,
                                   priceSheet,
                                 )
-                              : id === "safe"
-                                ? `риск ${pct(p.risk.total)}`
-                                : "нет цены"
+                              : "нет цены"
                           } · ${pct(p.attemptSuccess)}`
                         : "Нет маршрута"}
                     </span>
@@ -679,24 +653,6 @@ export function CraftPlanPanel({
                 >
                   <Play size={14} /> Пересчитать маршруты
                 </button>
-                {activePlan.nextStep.kind === "action" &&
-                  activePlan.nextStep.actionId && (
-                    <button
-                      type="button"
-                      className="btn"
-                      disabled={sandbox.busy}
-                      onClick={() =>
-                        void runSandbox(
-                          activePlan.nextStep.actionId!,
-                          activePlan.nextStep.omens,
-                          activePlan.nextStep.outcomes ?? [],
-                        )
-                      }
-                    >
-                      <Dices size={14} />{" "}
-                      {sandbox.busy ? "Симуляция…" : "Симулировать шаг"}
-                    </button>
-                  )}
                 {!activePlan.cost.complete && (
                   <button
                     type="button"
@@ -771,7 +727,7 @@ export function CraftPlanPanel({
                 <h3 className="wl-serif-h3">Готово к расчёту маршрута</h3>
                 <p className="muted">
                   Нажмите «Рассчитать маршруты», чтобы сравнить сбалансированную,
-                  экономную, максимальный шанс и безопасную стратегии.
+                  экономную и стратегию с максимальным шансом.
                 </p>
                 <div className="row wrap">
                   <button
@@ -968,21 +924,6 @@ export function CraftPlanPanel({
                               }
                             >
                               Выбрать
-                            </button>
-                          ) : p.nextStep.actionId && p.id !== activePlan?.id ? (
-                            <button
-                              type="button"
-                              className="btn flat wl-sm-btn"
-                              disabled={sandbox.busy}
-                              onClick={() =>
-                                void runSandbox(
-                                  p.nextStep.actionId!,
-                                  p.nextStep.omens,
-                                  p.nextStep.outcomes ?? [],
-                                )
-                              }
-                            >
-                              Проба
                             </button>
                           ) : null}
                         </div>

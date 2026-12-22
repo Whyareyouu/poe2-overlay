@@ -265,7 +265,11 @@ export function CraftCard({ p }: { p: Panel }) {
           <select
             aria-label="Стратегия"
             className={s.stratSelect}
-            value={session.selectedStrategy}
+            value={
+              session.selectedStrategy === "safe"
+                ? "balanced"
+                : session.selectedStrategy
+            }
             onChange={(e) =>
               void window.lens.craftSession({
                 kind: "update",
@@ -274,7 +278,7 @@ export function CraftCard({ p }: { p: Panel }) {
             }
           >
             {(
-              ["balanced", "economical", "max_chance", "safe"] as StrategyId[]
+              ["balanced", "economical", "max_chance"] as StrategyId[]
             ).map((id) => (
               <option key={id} value={id} disabled={!comparison.byStrategy[id]}>
                 {strategyMeta[id].short}

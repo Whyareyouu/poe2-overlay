@@ -8,10 +8,12 @@ const orbs = new Map([
 ]);
 
 export function CurrencyIcon({ name, size }: { name: string; size?: number }) {
+  const src = artwork(name);
+  if (!src) return null;
   return (
     <img
       className={styles.icon}
-      src={artwork(name)}
+      src={src}
       alt={name}
       title={name}
       width={size}
