@@ -291,8 +291,9 @@ func (h *hotkeys) tick() {
 			h.generation.Add(1)
 			h.scanSerial++
 			scanID := h.scanSerial
-			if h.craftVisible {
-				// Let Electron hide the pinned craft card BEFORE capturing the screen!
+			if h.craftVisible || h.visible {
+				// Let Electron hide any visible overlay (previous scan badges, item card, or pinned craft card)
+				// BEFORE capturing the screen!
 				emit("scan-prepare", 0, map[string]any{"bounds": b, "scanId": scanID}, nil)
 			} else {
 				h.captureScan(b, scanID)

@@ -24,12 +24,21 @@ export const defaults = {
   startup: false,
 };
 export type Settings = typeof defaults;
-export type Hit = { name: string; x: number; y: number; count: number };
+export type Hit = {
+  name: string;
+  x: number;
+  y: number;
+  count: number;
+  mark?: "!" | "?" | "<";
+  note?: string;
+  uncertainCount?: boolean;
+};
 export type Panel = {
   openSettings?: boolean;
   openCraft?: boolean;
   hasKey?: boolean;
   hits?: Hit[];
+  occluded?: number;
   mode: "settings" | "item" | "message" | "scan" | "craft";
   text: string;
   settings: Settings;

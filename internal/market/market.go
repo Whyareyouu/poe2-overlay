@@ -188,6 +188,16 @@ func (s *Store) fetch(ctx context.Context, selected string) (*Book, error) {
 		return nil, errors.New("пустой справочник Scout")
 	}
 	ambiguous := map[string]bool{}
+	type uniquePick struct {
+		plain bool
+		qty   float64
+		price float64
+		cat   string
+	}
+	uniqueBase := map[string]uniquePick{}
+	isPlainBase := func(base string) bool {
+		return !strings.HasPrefix(base, "Runemastered ") && !strings.HasPrefix(base, "Runeforged ")
+	}
 	for _, group := range []struct {
 		name string
 		cats []category
@@ -206,6 +216,52 @@ func (s *Store) fetch(ctx context.Context, selected string) (*Book, error) {
 					if item.CurrentPrice == nil || *item.CurrentPrice <= 0 || item.CurrentQuantity != nil && *item.CurrentQuantity <= 0 {
 						continue
 					}
+					if group.name == "Uniques" {
+						// Keep exact full variant key (Text / Name + Type) distinct for Alt+E base-specific lookup.
+						fullKeys := []string{item.Text}
+						if item.Name != "" && item.Type != "" {
+							combined := item.Name + " " + item.Type
+							if combined != item.Text {
+								fullKeys = append(fullKeys, combined)
+							}
+						}
+						for _, fk := range fullKeys {
+							if fk == "" || fk == item.Name || ambiguous[fk] {
+								continue
+							}
+							if old, ok := b.Prices[fk]; ok && old != *item.CurrentPrice {
+								delete(b.Prices, fk)
+								delete(b.UniqueCategories, fk)
+								ambiguous[fk] = true
+								continue
+							}
+							b.Prices[fk] = *item.CurrentPrice
+							if previous, ok := b.UniqueCategories[fk]; ok && previous != cat.ApiID {
+								b.UniqueCategories[fk] = ""
+							} else {
+								b.UniqueCategories[fk] = cat.ApiID
+							}
+						}
+						// For the bare unique Name (used by Alt+R visual scan and Alt+E fallback), prefer
+						// plain non-Runemastered/Runeforged bases and pick the most liquid variant instead of
+						// deleting the price on variant collision.
+						if item.Name != "" {
+							qty := 0.0
+							if item.CurrentQuantity != nil {
+								qty = *item.CurrentQuantity
+							}
+							cand := uniquePick{
+								plain: isPlainBase(item.Type) && isPlainBase(item.Text),
+								qty:   qty,
+								price: *item.CurrentPrice,
+								cat:   cat.ApiID,
+							}
+							if prev, ok := uniqueBase[item.Name]; !ok || (cand.plain && !prev.plain) || (cand.plain == prev.plain && cand.qty > prev.qty) {
+								uniqueBase[item.Name] = cand
+							}
+						}
+						continue
+					}
 					for _, n := range []string{item.Text, item.Name} {
 						if n == "" || ambiguous[n] {
 							continue
@@ -220,13 +276,6 @@ func (s *Store) fetch(ctx context.Context, selected string) (*Book, error) {
 							continue
 						}
 						b.Prices[n] = *item.CurrentPrice
-						if group.name == "Uniques" {
-							if previous, ok := b.UniqueCategories[n]; ok && previous != cat.ApiID {
-								b.UniqueCategories[n] = ""
-							} else {
-								b.UniqueCategories[n] = cat.ApiID
-							}
-						}
 					}
 				}
 				if i >= page.Pages {
@@ -237,6 +286,13 @@ func (s *Store) fetch(ctx context.Context, selected string) (*Book, error) {
 				}
 			}
 		}
+	}
+	for name, pick := range uniqueBase {
+		if _, exists := b.Prices[name]; exists {
+			continue
+		}
+		b.Prices[name] = pick.price
+		b.UniqueCategories[name] = pick.cat
 	}
 	if len(b.Prices) <= 3 {
 		return nil, errors.New("цены не получены")

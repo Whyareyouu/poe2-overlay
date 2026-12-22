@@ -197,9 +197,9 @@ function cancelPending() {
   revision++;
   trade.cancel();
   waiting.delete(overlay);
-  if (worker) {
-    worker.kill();
-    worker = undefined;
+  if (scanTimeout) {
+    clearTimeout(scanTimeout);
+    scanTimeout = undefined;
   }
 }
 function hide() {
@@ -275,47 +275,85 @@ function warn(text: string) {
   if (!quitting) dialog.showErrorBox("Wraeclast Lens", text);
 }
 let worker: Electron.UtilityProcess | undefined;
-function runScan(image: string, b: Bounds) {
-  const id = revision;
+let scanTimeout: ReturnType<typeof setTimeout> | undefined;
+let activeScan: { id: number; bounds: Bounds } | undefined;
+
+function ensureScanner() {
+  if (worker) return worker;
   const task = (worker = utilityProcess.fork(
     path.join(__dirname, "scanner.cjs"),
   ));
-  show({ mode: "message", text: "Распознавание наград…", settings }, b);
-  const timeout = setTimeout(() => {
-    answered = true;
-    restoreCraftAfterScan();
-    if (revision === id)
-      message("Распознавание заняло слишком много времени", b);
-    task.kill();
-  }, 30000);
-  let answered = false;
-  task.once("exit", () => {
-    clearTimeout(timeout);
-    if (worker === task) worker = undefined;
-    restoreCraftAfterScan();
-    if (!answered && id === revision)
-      message("Не удалось запустить распознавание", b);
-  });
-  task.once("message", (result) => {
-    answered = true;
-    task.kill();
+  task.on("message", (result) => {
+    if (!activeScan || result.id !== activeScan.id) return;
+    const { bounds } = activeScan;
+    activeScan = undefined;
+    if (scanTimeout) {
+      clearTimeout(scanTimeout);
+      scanTimeout = undefined;
+    }
     restoreCraftAfterScan();
     if (result.id !== revision) return;
     if (result.error || !result.hits?.length) {
       message(
         result.error ||
-          "Награды не найдены. Уберите подсказку и повторите сканирование.",
-        b,
+          "Награды не найдены. Убедитесь, что открыто окно Ритуала, Экспедиции или торговца.",
+        bounds,
       );
       return;
     }
-    show({ mode: "scan", text: result.title, hits: result.hits, settings }, b);
+    show(
+      {
+        mode: "scan",
+        text: result.title,
+        hits: result.hits,
+        occluded: result.occluded,
+        settings,
+      },
+      bounds,
+    );
   });
+  task.once("exit", () => {
+    if (worker === task) worker = undefined;
+    if (scanTimeout) {
+      clearTimeout(scanTimeout);
+      scanTimeout = undefined;
+    }
+    const pending = activeScan;
+    activeScan = undefined;
+    restoreCraftAfterScan();
+    if (pending && pending.id === revision) {
+      message("Не удалось выполнить распознавание", pending.bounds);
+    }
+  });
+  return task;
+}
+
+function runScan(image: string, b: Bounds) {
+  const id = revision;
+  const task = ensureScanner();
+  activeScan = { id, bounds: b };
+  show({ mode: "message", text: "Распознавание наград…", settings }, b);
+  if (scanTimeout) clearTimeout(scanTimeout);
+  scanTimeout = setTimeout(() => {
+    scanTimeout = undefined;
+    if (activeScan?.id !== id) return;
+    activeScan = undefined;
+    restoreCraftAfterScan();
+    if (revision === id) {
+      message("Распознавание заняло слишком много времени", b);
+    }
+    if (worker === task) worker = undefined;
+    task.kill();
+  }, 30000);
+  const pointer = { x: b.MouseX - b.X, y: b.MouseY - b.Y };
+  const knownNames = book ? Object.keys(book.Prices) : undefined;
   task.postMessage({
     id,
     dir: path.join(__dirname, "../data"),
     settings,
     image,
+    pointer,
+    knownNames,
   });
 }
 let apiKey = "";
@@ -547,18 +585,32 @@ function launch() {
       if (kind === "scan-prepare") {
         if (!data || !data.bounds) return;
         cancelPending();
+        if (current) {
+          current = undefined;
+          overlay.hide();
+        }
         if (craftPinned && craftOverlay.isVisible()) {
           craftHiddenForScan = true;
           hideCraftOverlay();
         }
         const scanId = data.scanId ?? 0;
         const b = data.bounds;
-        setTimeout(() => {
-          void go.call("capture", { scanId, bounds: b }).catch((e) => {
-            restoreCraftAfterScan();
-            message(String(e), b);
+        const craftVisible = !!(
+          craftOverlay &&
+          !craftOverlay.isDestroyed() &&
+          craftOverlay.isVisible()
+        );
+        void go
+          .call("watch", { visible: false, craftVisible })
+          .catch(() => undefined)
+          .finally(() => {
+            setTimeout(() => {
+              void go.call("capture", { scanId, bounds: b }).catch((e) => {
+                restoreCraftAfterScan();
+                message(String(e), b);
+              });
+            }, 55);
           });
-        }, 45);
         return;
       }
       if (kind === "craft-checking") {

@@ -1,25 +1,46 @@
-import { catalog, scan } from "./vision";
+import { catalog, closeOcrWorker, scan, type References, type ScanOptions } from "./vision";
 import type { Settings } from "../src/model";
-let ref: ReturnType<typeof catalog>;
-process.parentPort.on(
-  "message",
-  async ({
-    data,
-  }: {
-    data: { dir: string; settings: Settings; image: string; id: number };
-  }) => {
-    const { dir, settings, image, id } = data;
+
+type ScanRequest = {
+  id: number;
+  dir: string;
+  settings: Settings;
+  image: string;
+  pointer?: { x: number; y: number };
+  knownNames?: string[];
+  shutdown?: boolean;
+};
+
+let ref: References | undefined;
+let refDir = "";
+let queue = Promise.resolve();
+
+process.parentPort.on("message", ({ data }: { data: ScanRequest }) => {
+  if (data.shutdown) {
+    queue = queue.finally(async () => {
+      await closeOcrWorker();
+      process.exit(0);
+    });
+    return;
+  }
+  const { dir, settings, image, id, pointer, knownNames } = data;
+  queue = queue.then(async () => {
     try {
-      ref ??= catalog(dir);
+      if (!ref || refDir !== dir) {
+        ref = catalog(dir);
+        refDir = dir;
+      }
+      const opts: ScanOptions = { pointer, knownNames };
       const result = await scan(
         Buffer.from(image, "base64"),
         dir,
         settings,
         ref,
+        opts,
       );
       process.parentPort.postMessage({ id, ...result });
     } catch (e) {
       process.parentPort.postMessage({ id, error: String(e) });
     }
-  },
-);
+  });
+});

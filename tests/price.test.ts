@@ -20,6 +20,13 @@ test("currency boundaries, stacks and missing prices", () => {
   expect(money(300, "Chaos", b)).toEqual({ amount: "20", currency: "chaos" });
   expect(money(quote(b, ["Missing"]), "Auto", b)).toBeUndefined();
   expect(money(1, "Divine")).toBeUndefined();
+  expect(
+    quote(
+      { ...b, Prices: { ...b.Prices, "Hysseg's Claw": 42 } },
+      ["hysseg\u2019s claw"],
+      2,
+    ),
+  ).toBe(84);
 });
 test("reward amounts keep compact precision separately from the orb", () => {
   expect(money(12345, "Exalted", b, true)).toEqual({

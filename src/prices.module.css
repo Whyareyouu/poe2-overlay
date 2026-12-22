@@ -17,12 +17,42 @@
   color: #d4be99;
 }
 .price {
-  padding: 1px 3px;
+  padding: 1px 4px;
   font-weight: 650;
   line-height: 1.15;
   letter-spacing: -0.03em;
   transform: translate(-50%, -50%);
   font-variant-numeric: tabular-nums;
+}
+.price[data-tier="low"] {
+  color: #b4aa97;
+  border-color: #5b4d37;
+}
+.price[data-tier="muted"] {
+  color: #8f8472;
+  border-color: #4c4130;
+}
+.price[data-tier="high"] {
+  color: #ffe38a;
+  border-color: #c9a145;
+}
+.price[data-tier="divine"] {
+  color: #ffb266;
+  border-color: #e68635;
+  background: #231307f2;
+  box-shadow: 0 0 7px #e6863566;
+}
+.price[data-kind="alert"] {
+  color: #ffcf66;
+  border-color: #e09a2b;
+  background: #2a1808f2;
+  padding: 1px 6px;
+}
+.price[data-kind="note"] {
+  color: #f3c8ff;
+  border-color: #b977d9;
+  background: #1e0f29f2;
+  padding: 1px 6px;
 }
 .price[data-best="true"] {
   color: #a7ffd3;

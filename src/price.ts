@@ -57,10 +57,30 @@ export function age(b: Book) {
     })
   );
 }
+function normalizeKey(s: string) {
+  return s.replace(/[\u2018\u2019`]/g, "'").trim().toLowerCase();
+}
+
+const foldedIndex = new WeakMap<Book, Map<string, string>>();
+
 function priceKey(b: Book, names: string[]) {
   for (const name of names) {
+    if (!name) continue;
     const q = b.Prices[name];
     if (typeof q === "number" && q > 0) return name;
+  }
+  let idx = foldedIndex.get(b);
+  if (!idx) {
+    idx = new Map<string, string>();
+    for (const [k, v] of Object.entries(b.Prices)) {
+      if (typeof v === "number" && v > 0) idx.set(normalizeKey(k), k);
+    }
+    foldedIndex.set(b, idx);
+  }
+  for (const name of names) {
+    if (!name) continue;
+    const hit = idx.get(normalizeKey(name));
+    if (hit) return hit;
   }
 }
 

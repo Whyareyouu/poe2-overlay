@@ -226,7 +226,7 @@ export function Settings({
             </h2>
             <section className={s.options}>
               {toggle("ritual", "Ритуал")}
-              {toggle("seer", "Nameless Seer")}
+              {toggle("seer", "Торговцы и Nameless Seer")}
               {toggle("expedition", "Экспедиция")}
             </section>
             <p>
