@@ -18,6 +18,8 @@ export const priceSheetSchema = z.strictObject({
   manual: z.record(z.string(), z.number().nonnegative()).default({}),
   // Optional price of a replacement base in Exalted Orb.
   basePrice: z.number().nonnegative().optional(),
+  // Optional average net resale/salvage value on a failed attempt in Exalted Orb.
+  missSalvage: z.number().nonnegative().optional(),
 });
 
 export type PriceSheet = z.infer<typeof priceSheetSchema>;
@@ -40,6 +42,7 @@ export function priceSheetFromBook(
   overrides: {
     manual?: Record<string, number>;
     basePrice?: number;
+    missSalvage?: number;
     unit?: PriceSheet["unit"];
     league?: string;
   } = {},
@@ -71,6 +74,7 @@ export function priceSheetFromBook(
     market,
     manual: { ...(overrides.manual ?? {}) },
     basePrice: overrides.basePrice,
+    missSalvage: overrides.missSalvage,
   };
 }
 

@@ -78,6 +78,7 @@ export type CraftSessionState = {
   limits: CraftLimits;
   manualPrices: Record<string, number>;
   basePrice?: number;
+  missSalvage?: number;
   selectedStrategy: StrategyId;
   pinned: boolean;
   collapsed: boolean;
@@ -124,7 +125,9 @@ export function diffItems(
       addedAffixes.push(labelOf(id));
     } else if (
       JSON.stringify(prev.values ?? []) !== JSON.stringify(a.values ?? []) ||
-      !!prev.fractured !== !!a.fractured
+      !!prev.fractured !== !!a.fractured ||
+      !!prev.crafted !== !!a.crafted ||
+      !!prev.desecrated !== !!a.desecrated
     ) {
       changedValues.push(labelOf(id));
     }
@@ -138,11 +141,19 @@ export function diffItems(
     !rarityChanged &&
     qualityDelta === 0 &&
     socketsDelta === 0 &&
+    (before.skillSockets ?? 0) === (after.skillSockets ?? 0) &&
+    (before.catalystQuality ?? 0) === (after.catalystQuality ?? 0) &&
     !addedAffixes.length &&
     !removedAffixes.length &&
     !changedValues.length &&
     before.ilvl === after.ilvl &&
     !!before.corrupted === !!after.corrupted &&
+    before.corruption === after.corruption &&
+    before.secondCorruption === after.secondCorruption &&
+    JSON.stringify(before.hidden ?? null) ===
+      JSON.stringify(after.hidden ?? null) &&
+    JSON.stringify(before.forgemarks ?? null) ===
+      JSON.stringify(after.forgemarks ?? null) &&
     JSON.stringify(before.augments) === JSON.stringify(after.augments) &&
     JSON.stringify(before.implicitValues ?? {}) ===
       JSON.stringify(after.implicitValues ?? {});

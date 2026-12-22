@@ -1,14 +1,20 @@
 import { z } from "zod";
-import { checkGoal, goalSources } from "./goal.mts";
+import {
+  checkGoal,
+  goalSources,
+  type GoalOpenSlots,
+  type GoalTarget,
+} from "./goal.mts";
 import { availableTotals, calculateItem } from "./properties.mts";
 import {
   targetMod,
+  limits,
   remainingSlots,
   rareIssue,
+  influenceTagForMod,
   blocked,
   unknown,
   type Rules,
-  type Target,
   type ItemState,
   type Problem,
 } from "./rules.mts";
@@ -18,17 +24,25 @@ const condition = z.discriminatedUnion("kind", [
     kind: z.literal("mod"),
     better: z.boolean(),
     minimum: z.array(z.int().nullable()),
+    fractured: z.boolean().optional(),
   }),
   z.strictObject({
     kind: z.literal("total"),
     field: z.string().min(1),
     min: z.number(),
   }),
+  z.strictObject({
+    kind: z.literal("open_slot"),
+    side: z.enum(["prefix", "suffix"]),
+    min: z.int().min(1).max(6).default(1),
+  }),
 ]);
 export const objective = z
   .array(
     z.strictObject({
       priority: z.enum(["required", "wanted", "unwanted"]),
+      // When true on a required group, once met it must NOT be risked even temporarily.
+      protect: z.boolean().optional(),
       count: z.int().positive(),
       choices: z.array(condition).min(1).max(32),
     }),
@@ -92,10 +106,11 @@ export function measurements(r: Rules, result: Calculated) {
 
 type Candidate = {
   key: string;
-  targets: Target[];
+  targets: GoalTarget[];
   hit: boolean;
   issue?: string;
   locked?: boolean;
+  openSlot?: { side: "prefix" | "suffix"; min: number };
 };
 function resolve(
   r: Rules,
@@ -103,6 +118,29 @@ function resolve(
   values: Record<string, number>,
   c: Condition,
 ): Candidate {
+  if (c.kind === "open_slot") {
+    const maxRarity = r.gem
+      ? "Normal"
+      : item.rarity !== "Rare" && rareIssue(r, item)
+        ? "Magic"
+        : "Rare";
+    const maxCap = limits(r, { ...item, rarity: maxRarity })[c.side];
+    if (c.min > maxCap) {
+      return {
+        key: "open_slot:" + c.side,
+        targets: [],
+        hit: false,
+        issue: `На этой базе максимум ${maxCap} мест стороны ${c.side}.`,
+      };
+    }
+    const free = remainingSlots(r, item)[c.side];
+    return {
+      key: "open_slot:" + c.side,
+      targets: [],
+      hit: free >= c.min,
+      openSlot: { side: c.side, min: c.min },
+    };
+  }
   if (c.kind === "total") {
     const known = Object.hasOwn(values, c.field);
     return {
@@ -126,8 +164,11 @@ function resolve(
     !(c.via
       ? r.guaranteed.get(c.via)?.mods.includes(c.modId)
       : r.normal.has(c.modId) ||
+        r.extraNormal.has(c.modId) ||
         r.desecrated.has(c.modId) ||
-        r.corrupted.has(c.modId))
+        r.corrupted.has(c.modId) ||
+        r.bloodmark.has(c.modId) ||
+        !!influenceTagForMod(r, c.modId))
   )
     return invalid(
       "Свойство или источник недоступны на этой базе. Выберите другое условие.",
@@ -165,31 +206,45 @@ function resolve(
       const j = stats.findIndex((s) => s.id === m.stats[i].id);
       return j >= 0 && (rolls?.[j] ?? stats[j].max) >= v;
     });
-  const targets = ids
+  const targets: GoalTarget[] = ids
     .filter((id) => matches(id))
-    .map((modId) => ({ modId, via: c.via }));
+    .map((modId) => ({
+      modId,
+      via: c.via,
+      ...(c.fractured ? { fractured: true } : {}),
+    }));
   const hit = targets.find(
     (t) =>
       item.affixes.some(
         (a) =>
           a.modId === t.modId &&
           (!c.via || a.via === c.via) &&
+          (!c.fractured || !!a.fractured) &&
           matches(a.modId, a.values),
       ) ||
-      (item.corruption === t.modId && matches(t.modId, item.corruptionValues)),
+      (!c.fractured &&
+        item.corruption === t.modId &&
+        matches(t.modId, item.corruptionValues)) ||
+      (!c.fractured &&
+        item.secondCorruption === t.modId &&
+        matches(t.modId, item.secondCorruptionValues)),
   );
   // A fire suffix and the resulting fire total describe the same resistance.
   const totals = availableTotals(m.stats.map((s) => s.id));
   const elements = ["fire", "cold", "lightning", "chaos"].filter((k) =>
     totals.has(k),
   );
-  const key = elements.length === 1 ? "total:" + elements[0] : "mod:" + m.type;
+  const key =
+    !c.fractured && elements.length === 1
+      ? "total:" + elements[0]
+      : "mod:" + m.type + (c.fractured ? ":fractured" : "");
   if (hit) targets.sort((a, b) => Number(b === hit) - Number(a === hit));
   const locked =
     !hit &&
-    item.affixes.some(
+    (item.affixes.some(
       (a) => a.fractured && targets.some((t) => t.modId === a.modId),
-    );
+    ) ||
+      (!!c.fractured && item.affixes.some((a) => a.fractured)));
   return { key, targets, hit: !!hit, locked };
 }
 
@@ -199,23 +254,26 @@ type Group = { count: number; choices: Candidate[] };
 function compatible(r: Rules, item: ItemState, groups: Group[]) {
   let budget = 5000;
   let failure: Problem | undefined;
+  let chosenOpenSlots: GoalOpenSlots = {};
   const visit = (
     index: number,
     start: number,
     keys: Set<string>,
-    targets: Target[],
-  ): Target[] | undefined => {
+    targets: GoalTarget[],
+    openSlots: GoalOpenSlots,
+  ): { targets: GoalTarget[]; openSlots: GoalOpenSlots } | undefined => {
     if (--budget < 0) return;
     const g = groups[index];
     if (!g) {
-      const check = checkGoal(r, item, targets);
+      const check = checkGoal(r, item, targets, { openSlots });
       if (check.status === "blocked" || check.status === "unknown") {
         if (!failure || check.status === "unknown") failure = check;
         return;
       }
-      return targets;
+      return { targets, openSlots };
     }
-    if (keys.size === g.count) return visit(index + 1, 0, new Set(), targets);
+    if (keys.size === g.count)
+      return visit(index + 1, 0, new Set(), targets, openSlots);
     for (
       let i = start;
       i <= g.choices.length - (g.count - keys.size) && budget > 0;
@@ -225,13 +283,22 @@ function compatible(r: Rules, item: ItemState, groups: Group[]) {
       if (keys.has(choice.key)) continue;
       if (choice.locked) {
         failure = blocked(
-          "Значение закреплённого свойства изменить нельзя. Снизьте порог или выберите другую вещь.",
+          "Значение закреплённого свойства изменить нельзя (или уже закреплено другое свойство). Снизьте порог или выберите другую вещь.",
         );
         continue;
       }
       const next = new Set(keys).add(choice.key);
+      const nextOpenSlots = choice.openSlot
+        ? {
+            ...openSlots,
+            [choice.openSlot.side]: Math.max(
+              openSlots[choice.openSlot.side] ?? 0,
+              choice.openSlot.min,
+            ),
+          }
+        : openSlots;
       if (!choice.targets.length) {
-        const found = visit(index, i + 1, next, targets);
+        const found = visit(index, i + 1, next, targets, nextOpenSlots);
         if (found) return found;
       }
       for (const t of choice.targets) {
@@ -242,25 +309,32 @@ function compatible(r: Rules, item: ItemState, groups: Group[]) {
           );
           continue;
         }
+        const mergedTarget: GoalTarget = same
+          ? {
+              modId: t.modId,
+              via: t.via ?? same.via,
+              fractured: t.fractured || same.fractured || undefined,
+            }
+          : t;
         const updated = same
-          ? t.via
-            ? targets.map((a) => (a === same ? t : a))
-            : targets
-          : [...targets, t];
-        const found = visit(index, i + 1, next, updated);
+          ? targets.map((a) => (a === same ? mergedTarget : a))
+          : [...targets, mergedTarget];
+        const found = visit(index, i + 1, next, updated, nextOpenSlots);
         if (found) return found;
         if (budget <= 0) return;
       }
     }
   };
-  const selected = visit(0, 0, new Set(), []);
-  if (!selected)
+  const found = visit(0, 0, new Set(), [], {});
+  if (!found)
     return budget <= 0
       ? unknown(
           "Слишком много сочетаний. Уточните тиры или сократите альтернативы.",
         )
       : (failure ?? blocked("Недостаточно разных условий в группе."));
-  const check = checkGoal(r, item, selected);
+  const selected = found.targets;
+  chosenOpenSlots = found.openSlots;
+  const check = checkGoal(r, item, selected, { openSlots: chosenOpenSlots });
   const affixes = item.affixes.filter((a) => a.fractured);
   const plan: ItemState = {
     ...item,
@@ -270,6 +344,7 @@ function compatible(r: Rules, item: ItemState, groups: Group[]) {
         ? "Magic"
         : "Rare",
     hidden: undefined,
+    forgemarks: undefined,
     affixes: [
       ...affixes,
       ...selected.filter(
@@ -288,7 +363,8 @@ function compatible(r: Rules, item: ItemState, groups: Group[]) {
 }
 
 // Lightweight progress for simulated items: no feasibility search, only how many
-// distinct matches each mandatory group already has, plus wanted/unwanted hits.
+// distinct matches each mandatory group already has, plus wanted/unwanted hits
+// and protected ("cannot lose even temporarily") group tracking.
 export function goalProgress(
   r: Rules,
   item: ItemState,
@@ -303,6 +379,8 @@ export function goalProgress(
     unwanted = 0,
     met = true;
   const metGroups: boolean[] = [];
+  const protectedFlags: boolean[] = [];
+  const protectedMetGroups: boolean[] = [];
   for (const g of goal) {
     const keys = new Set(
       g.choices
@@ -315,11 +393,23 @@ export function goalProgress(
       hits += Math.min(keys.size, g.count);
       need += g.count;
       metGroups.push(ok);
+      const isProt = !!g.protect;
+      protectedFlags.push(isProt);
+      protectedMetGroups.push(isProt && ok);
       if (!ok) met = false;
     } else if (g.priority === "wanted" && ok) wanted++;
     else if (g.priority === "unwanted" && ok) unwanted++;
   }
-  return { met: need > 0 && met, hits, need, wanted, unwanted, metGroups };
+  return {
+    met: need > 0 && met,
+    hits,
+    need,
+    wanted,
+    unwanted,
+    metGroups,
+    protectedFlags,
+    protectedMetGroups,
+  };
 }
 
 export function evaluateGoal(

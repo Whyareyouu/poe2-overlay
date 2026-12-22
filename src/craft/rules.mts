@@ -9,6 +9,7 @@ import { plainText } from "../item-text.mts";
 import type { Mod } from "./schema.mts";
 
 export const rulesPatch = "1.0.0.5.3";
+export const GLOBAL_QUALITY_CAP = 50;
 const key = z
   .string()
   .min(1)
@@ -18,10 +19,23 @@ const affix = z.strictObject({
   modId: key,
   // Guaranteed affixes can share an ID with a natural roll.
   via: key.optional(),
+  crafted: z.boolean().optional(),
   desecrated: z.boolean().optional(),
   fractured: z.boolean().optional(),
+  unknownSource: z.boolean().optional(),
   values: z.array(z.int()).optional(),
 });
+const forgemark = z.strictObject({
+  kind: z.enum(["replace", "upgrade", "bloodmark"]),
+  side,
+  minimum: z.int().nonnegative().default(0),
+  consumableId: key,
+  modId: key.optional(),
+});
+const revealTriple = z
+  .array(key)
+  .length(3)
+  .refine((xs) => new Set(xs).size === 3);
 export const itemState = z.strictObject({
   baseId: key,
   // A copied skill gem can show its skill level without any Item Level.
@@ -34,25 +48,28 @@ export const itemState = z.strictObject({
       side,
       minimum: z.int().nonnegative(),
       lich: key.optional(),
-      options: z
-        .array(key)
-        .length(3)
-        .refine((xs) => new Set(xs).size === 3)
-        .optional(),
+      options: revealTriple.optional(),
+      previousOptions: revealTriple.optional(),
       reroll: z.boolean().optional(),
     })
     .optional(),
+  forgemarks: z.array(forgemark).optional(),
   corrupted: z.boolean().optional(),
   corruption: key.optional(),
   corruptionValues: z.array(z.int()).optional(),
+  secondCorruption: key.optional(),
+  secondCorruptionValues: z.array(z.int()).optional(),
   doubleCorrupted: z.boolean().optional(),
   mirrored: z.boolean().optional(),
   sanctified: z.boolean().optional(),
   unidentified: z.boolean().optional(),
   quality: z.int().nonnegative().default(0),
   catalyst: key.optional(),
+  catalystQuality: z.int().nonnegative().optional(),
   sockets: z.int().nonnegative().default(0),
+  skillSockets: z.int().nonnegative().max(5).optional(),
   augments: z.array(key).default([]),
+  hasOtherAncientAugment: z.boolean().optional(),
   implicitValues: z.record(key, z.array(z.int())).optional(),
   rareTablets: z.boolean().optional(),
   chanceEligible: z.boolean().optional(),
@@ -60,6 +77,7 @@ export const itemState = z.strictObject({
 export const targetMod = z.strictObject({ modId: key, via: key.optional() });
 export type ItemState = z.infer<typeof itemState>;
 export type Affix = z.infer<typeof affix>;
+export type Forgemark = z.infer<typeof forgemark>;
 export type Target = z.infer<typeof targetMod>;
 export type Side = z.infer<typeof side>;
 export type Problem = { status: "blocked" | "unknown"; reason: string };
@@ -73,6 +91,150 @@ export const unknown = (reason: string): Problem => ({
 });
 export const currency = (key: string) => "Metadata/Items/Currency/" + key;
 export type Rules = ReturnType<typeof rulesFor>;
+
+export const ASTRID_RUNE =
+  "Metadata/Items/SoulCores/RuneWarpingAdditionalCraftedMod";
+export const SERLE_RUNE =
+  "Metadata/Items/SoulCores/RuneWarpingAdditionalSuffix";
+export const CADIGAN_RUNE =
+  "Metadata/Items/SoulCores/RuneWarpingCreateJewelSocket";
+export const SERLES_GRIT_RUNE =
+  "Metadata/Items/SoulCores/RuneOlrothsLegacySerlesGrit";
+
+export const influenceRunes: Record<string, string> = {
+  "Metadata/Items/SoulCores/RuneWarpingTimeInfluence": "chronomancy",
+  "Metadata/Items/SoulCores/RuneWarpingMarksmanInfluence": "marksman",
+  "Metadata/Items/SoulCores/RuneWarpingDecayInfluence": "decay",
+  "Metadata/Items/SoulCores/RuneWarpingBerserkerInfluence": "berserking",
+  "Metadata/Items/SoulCores/RuneWarpingDestructionInfluence": "destruction",
+  "Metadata/Items/SoulCores/RuneWarpingSoulInfluence": "soul",
+};
+export const influenceMechanicToRune = Object.fromEntries(
+  Object.entries(influenceRunes).map(([rune, mech]) => [mech, rune]),
+) as Record<string, string>;
+
+export type AvailabilityInfo = {
+  status: "league" | "standard_only" | "removed";
+  patch?: string;
+  reason?: string;
+};
+
+const AVAILABILITY_TABLE: Record<string, AvailabilityInfo> = {
+  [currency("OmenOnAnnulRemoveTwoMods")]: {
+    status: "standard_only",
+    patch: "0.3.0",
+    reason:
+      "Выпадение Omen of Greater Annulment прекращено в 0.3.0 (недоступно в свежей лиге).",
+  },
+  [currency("OmenOnAlchemyMaximumPrefixes")]: {
+    status: "standard_only",
+    patch: "0.3.0",
+    reason:
+      "Выпадение Omen of Sinistral Alchemy прекращено в 0.3.0 (недоступно в свежей лиге).",
+  },
+  [currency("OmenOnAlchemyMaximumSuffixes")]: {
+    status: "standard_only",
+    patch: "0.3.0",
+    reason:
+      "Выпадение Omen of Dextral Alchemy прекращено в 0.3.0 (недоступно в свежей лиге).",
+  },
+  [currency("OmenOnRegalPrefix")]: {
+    status: "standard_only",
+    patch: "0.3.0",
+    reason:
+      "Выпадение Omen of Sinistral Coronation прекращено в 0.3.0 (недоступно в свежей лиге).",
+  },
+  [currency("OmenOnRegalSuffix")]: {
+    status: "standard_only",
+    patch: "0.3.0",
+    reason:
+      "Выпадение Omen of Dextral Coronation прекращено в 0.3.0 (недоступно в свежей лиге).",
+  },
+  [currency("OmenOnExaltAddExistingModType")]: {
+    status: "standard_only",
+    patch: "0.4.0",
+    reason:
+      "Выпадение Omen of Homogenising Exaltation отключено в 0.4.0 (только Standard).",
+  },
+  [currency("OmenOnRegalAddExistingModType")]: {
+    status: "standard_only",
+    patch: "0.4.0",
+    reason:
+      "Выпадение Omen of Homogenising Coronation отключено в 0.4.0 (только Standard).",
+  },
+  [currency("OmenOnVaalRemoveDoNothingOutcome")]: {
+    status: "standard_only",
+    patch: "0.5.0",
+    reason:
+      "Omen of Corruption доступен на бирже только в Standard с 0.5.0.",
+  },
+  [currency("OmenRecombination")]: {
+    status: "removed",
+    patch: "0.5.0",
+    reason: "Omen of Recombination удалён из игры в 0.5.0.",
+  },
+  [currency("OmenOnChaosMapItemRarity")]: {
+    status: "standard_only",
+    patch: "1.0.0",
+    reason:
+      "Выпадение Omen of Chaotic Rarity прекращено в 1.0.0.",
+  },
+  [currency("OmenOnChaosMapPackSize")]: {
+    status: "standard_only",
+    patch: "1.0.0",
+    reason:
+      "Выпадение Omen of Chaotic Quantity прекращено в 1.0.0.",
+  },
+  [currency("OmenOnChaosMapMonsterRarity")]: {
+    status: "standard_only",
+    patch: "1.0.0",
+    reason:
+      "Выпадение Omen of Chaotic Monsters прекращено в 1.0.0.",
+  },
+  [currency("OmenOnChaosMapMonsterEffectiveness")]: {
+    status: "standard_only",
+    patch: "1.0.0",
+    reason:
+      "Выпадение Omen of Chaotic Effectiveness прекращено в 1.0.0.",
+  },
+  [currency("AbyssalBenchTicketWaystone")]: {
+    status: "standard_only",
+    patch: "0.4.0",
+    reason:
+      "Выпадение Preserved Vertebrae отключено в 0.4.0 (недоступно в свежей лиге).",
+  },
+  "Metadata/Items/Expedition/Expedition2LogbookSpecial": {
+    status: "standard_only",
+    patch: "0.5.5",
+    reason: "Aldur's Saga не добывается вне лиги Aldur с 0.5.5.",
+  },
+  "Metadata/Items/SoulCores/RuneOlrothsLegacyKingsguard": {
+    status: "removed",
+    patch: "1.0.0",
+    reason: "Legacy of Kingsguard отключена в 1.0.0.",
+  },
+};
+
+export function consumableAvailability(id: string): AvailabilityInfo {
+  return AVAILABILITY_TABLE[id] ?? { status: "league" };
+}
+
+export function isSocketBound(r: Rules, augmentId: string): boolean {
+  const desc = String(
+    r.c.data.base_items[augmentId]?.properties.description ?? "",
+  );
+  return /cannot be retrieved or replaced|socket-bound/i.test(desc);
+}
+
+export function isAncientAugment(r: Rules, augmentId: string): boolean {
+  return !!r.c.data.augments[augmentId]?.limit?.includes("Ancient");
+}
+
+export function activeInfluenceTags(item: ItemState): string[] {
+  return item.augments
+    .map((id) => influenceRunes[id])
+    .filter((tag): tag is string => !!tag);
+}
 
 function matches(tags: string[], weights: Mod["spawn_weights"]) {
   return weights.find((w) => tags.includes(w.tag))?.weight;
@@ -154,6 +316,14 @@ export function rulesFor(c: Catalog, baseId: string) {
   const guaranteed = new Map<string, { upgrade: boolean; mods: string[] }>();
   const other = new Set<string>();
   const augmentLines = new Map<string, string>();
+  const influencePools = new Map<string, Set<string>>();
+  const bloodmark = new Set<string>();
+  const corruptionUpgrade = new Set<string>();
+  const breachPools = {
+    caster: new Set<string>(),
+    minion: new Set<string>(),
+    otherworldly: new Set<string>(),
+  };
   for (const row of specialObservations(c, baseId)) {
     const { mechanic, consumableId, modId } = row;
     if (mechanic === "socketable" && consumableId) {
@@ -186,7 +356,61 @@ export function rulesFor(c: Catalog, baseId: string) {
       };
       rule.mods.push(modId);
       guaranteed.set(consumableId, rule);
+    } else if (Object.hasOwn(influenceMechanicToRune, mechanic)) {
+      if (modId) {
+        let set = influencePools.get(mechanic);
+        if (!set) influencePools.set(mechanic, (set = new Set()));
+        set.add(modId);
+      } else {
+        unresolved.add(mechanic);
+      }
+    } else if (mechanic === "bloodmark") {
+      if (modId) bloodmark.add(modId);
+      else unresolved.add(mechanic);
+    } else if (mechanic === "corruption_upgrade") {
+      if (modId) corruptionUpgrade.add(modId);
+    } else if (mechanic === "breach_caster") {
+      if (modId) breachPools.caster.add(modId);
+    } else if (mechanic === "breach_minion") {
+      if (modId) breachPools.minion.add(modId);
+    } else if (mechanic === "breach_otherworldly") {
+      if (modId) breachPools.otherworldly.add(modId);
     } else if (modId && mechanic !== "corrupted") other.add(modId);
+  }
+  const implicitStats = b.base.implicits.flatMap(
+    (id) => mods[id]?.stats.map((s) => s.id) ?? [],
+  );
+  const dualQuality = implicitStats.includes(
+    "item_can_have_catalyst_quality_in_addition_to_base_quality",
+  );
+  const canCatalyst = ["Ring", "Amulet"].includes(cls) || dualQuality;
+  const hasGrantedSkills = (b.base.skills_granted?.length ?? 0) > 0;
+  // Special bases like Grasping Mail carry an implicit that adds "ring" tags to
+  // their rollable pool beyond RePoE's base-tag grouping.
+  const extraNormal = new Set<string>();
+  const implicitAddedTags = b.base.implicits.flatMap(
+    (id) => mods[id]?.adds_tags ?? [],
+  );
+  if (
+    implicitStats.includes("display_item_can_also_roll_ring_mods") &&
+    implicitAddedTags.includes("ring")
+  ) {
+    const combinedTags = [...tags, ...implicitAddedTags];
+    for (const [id, m] of Object.entries(mods)) {
+      if (
+        normal.has(id) ||
+        m.domain !== "item" ||
+        (m.generation_type !== "prefix" && m.generation_type !== "suffix")
+      )
+        continue;
+      if (
+        matches(["ring"], m.spawn_weights) &&
+        matches(combinedTags, m.spawn_weights) &&
+        matches(combinedTags, m.generation_weights) !== 0
+      ) {
+        extraNormal.add(id);
+      }
+    }
   }
   // An essence table can contain every defence/attribute variant for the class.
   // Fixed, essence-only rolls have no natural spawn weight.
@@ -229,8 +453,16 @@ export function rulesFor(c: Catalog, baseId: string) {
     tablet,
     magicOnly,
     normal,
+    extraNormal,
     corrupted,
+    corruptionUpgrade,
     desecrated,
+    influencePools,
+    bloodmark,
+    breachPools,
+    dualQuality,
+    canCatalyst,
+    hasGrantedSkills,
     augments,
     augmentLines,
     guaranteed,
@@ -265,32 +497,68 @@ export function limits(r: Rules, item: ItemState) {
   const bonus = (id: string) =>
     stats.reduce((v, s) => (s.id === id ? v + s.min : v), 0);
   const socketable = r.armour || r.martial || r.caster;
+  const hasCadigan = item.augments.includes(CADIGAN_RUNE);
   const sockets = r.gem
     ? 5
     : !socketable
       ? 0
-      : (r.cls === "Body Armour" || r.b.base.tags.includes("twohand") ? 2 : 1) +
-        bonus("local_item_max_sockets_+");
-  const extraSuffix = Number(
-    item.augments.includes(
-      "Metadata/Items/SoulCores/RuneWarpingAdditionalSuffix",
-    ),
-  );
+      : hasCadigan
+        ? 1
+        : (r.cls === "Body Armour" || r.b.base.tags.includes("twohand")
+            ? 2
+            : 1) + bonus("local_item_max_sockets_+");
+  const extraSuffix = Number(item.augments.includes(SERLE_RUNE));
+  const extraCrafted =
+    bonus("local_can_have_additional_crafted_mods") +
+    Number(item.augments.includes(ASTRID_RUNE));
+  const qualityOverride = stats.find(
+    (s) => s.id === "local_maximum_quality_is_%",
+  )?.min;
+  const baseQuality = item.augments.includes(SERLES_GRIT_RUNE)
+    ? 40
+    : qualityOverride !== undefined
+      ? qualityOverride
+      : 20 + bonus("local_maximum_quality_+");
+  const quality = Math.min(GLOBAL_QUALITY_CAP, baseQuality);
+  const infuserQuality = Math.min(GLOBAL_QUALITY_CAP, quality + 10);
   return {
     prefix: n ? Math.max(0, n + bonus("local_maximum_prefixes_allowed_+")) : 0,
     suffix: n
       ? Math.max(0, n + bonus("local_maximum_suffixes_allowed_+") + extraSuffix)
       : 0,
     sockets,
-    quality: item.augments.includes(
-      "Metadata/Items/SoulCores/RuneOlrothsLegacySerlesGrit",
-    )
-      ? 40
-      : 20 + bonus("local_maximum_quality_+"),
+    skillSockets: r.hasGrantedSkills ? 5 : 0,
+    crafted: 1 + extraCrafted,
+    quality,
+    infuserQuality,
+    absoluteQuality: GLOBAL_QUALITY_CAP,
   };
 }
 
-export function sourceIssue(r: Rules, item: ItemState, a: Target) {
+export function effectiveNormalIds(r: Rules, item: ItemState): Set<string> {
+  const activeInf = activeInfluenceTags(item);
+  if (!activeInf.length && !r.extraNormal.size) return r.normal;
+  const all = new Set(r.normal);
+  for (const id of r.extraNormal) all.add(id);
+  for (const tag of activeInf) {
+    const infPool = r.influencePools.get(tag);
+    if (infPool) for (const id of infPool) all.add(id);
+  }
+  return all;
+}
+
+export function influenceTagForMod(r: Rules, modId: string): string | undefined {
+  for (const [tag, set] of r.influencePools) {
+    if (set.has(modId)) return tag;
+  }
+  return undefined;
+}
+
+export function sourceIssue(
+  r: Rules,
+  item: ItemState,
+  a: Target & { fractured?: boolean; crafted?: boolean },
+) {
   const m = r.mods[a.modId];
   if (!m) return unknown("Нет модификатора в каталоге — " + a.modId);
   if (a.via) {
@@ -301,11 +569,39 @@ export function sourceIssue(r: Rules, item: ItemState, a: Target) {
         : unknown("Не проверена таблица расходников этой базы.");
     return;
   }
+  const infTag = influenceTagForMod(r, a.modId);
+  if (infTag) {
+    if (!activeInfluenceTags(item).includes(infTag)) {
+      const runeId = influenceMechanicToRune[infTag];
+      const runeName = r.c.data.base_items[runeId]?.name ?? runeId;
+      return blocked(
+        `Модификатор влияния ${infTag} требует установленной руны ${runeName}.`,
+      );
+    }
+    if (m.required_level > (item.ilvl ?? 0))
+      return blocked("Нужен уровень предмета от " + m.required_level + ".");
+    return;
+  }
+  if (r.bloodmark.has(a.modId)) {
+    if (m.required_level > (item.ilvl ?? 0))
+      return blocked("Нужен уровень предмета от " + m.required_level + ".");
+    return;
+  }
   if (
     !r.normal.has(a.modId) &&
+    !r.extraNormal.has(a.modId) &&
     !r.desecrated.has(a.modId) &&
-    !r.corrupted.has(a.modId)
+    !r.corrupted.has(a.modId) &&
+    !r.corruptionUpgrade.has(a.modId)
   ) {
+    if (
+      r.breachPools.caster.has(a.modId) ||
+      r.breachPools.minion.has(a.modId) ||
+      r.breachPools.otherworldly.has(a.modId)
+    )
+      return unknown(
+        "Свойство относится к отдельному пулу Breach (Genesis Tree / Altered Collarbone), а не к обычному Exalt.",
+      );
     if (
       r.other.has(a.modId) ||
       (m.domain === "desecrated" &&
@@ -330,11 +626,12 @@ export function validValues(mod: Mod, values: number[]) {
   );
 }
 
-export function crafted(a: Target) {
-  return (
-    a.via?.includes("/EndgameDistilledEmotion") ||
-    a.via === currency("CurrencyCorruptedEssenceBreach")
-  );
+const CRAFTED_VIA_PATTERN =
+  /\/(?:EndgameDistilledEmotion|DistilledEmotion|CurrencyVerisiumAlloy|CurrencyLesserEssence|CurrencyEssence|CurrencyGreaterEssence|CurrencyPerfectEssence|CurrencyCorruptedEssence)/;
+
+export function crafted(a: Target & { crafted?: boolean }) {
+  if (a.crafted) return true;
+  return !!a.via && CRAFTED_VIA_PATTERN.test(a.via);
 }
 export function forcedFracture(r: Rules, a: Target) {
   return (
@@ -360,13 +657,16 @@ export function remainingSlots(
     if (side === "prefix" || side === "suffix") free[side]--;
   }
   if (item.hidden) free[item.hidden.side]--;
+  for (const fm of item.forgemarks ?? []) free[fm.side]--;
   return free;
 }
 
 export function combinationIssue(r: Rules, item: ItemState) {
   const families = new Set<string>();
+  const cap = limits(r, item);
   let abyss = Number(!!item.hidden),
     craftedCount = 0;
+  let hasFractured = false;
   for (const a of item.affixes) {
     const m = r.mods[a.modId];
     if (
@@ -383,15 +683,42 @@ export function combinationIssue(r: Rules, item: ItemState) {
         );
       families.add(group);
     }
+    if (a.fractured) hasFractured = true;
     if (m.domain === "desecrated" || a.desecrated) {
       if (a.fractured)
         return blocked("Десекрированное свойство нельзя закрепить.");
       if (++abyss > 1) return blocked("Повторная десекрация запрещена.");
     }
-    if (crafted(a) && ++craftedCount > 1)
-      return blocked("Допустимо одно Crafted-свойство.");
+    if (crafted(a) && ++craftedCount > cap.crafted)
+      return blocked(
+        cap.crafted === 1
+          ? "Допустимо одно Crafted-свойство (без руны Astrid's Creativity)."
+          : `Превышен лимит Crafted-свойств (${cap.crafted}).`,
+      );
   }
-  const cap = limits(r, item);
+  const marks = item.forgemarks ?? [];
+  if (marks.length) {
+    if (hasFractured)
+      return blocked(
+        "На закреплённый предмет нельзя накладывать метки кузни (Forgemark/Bloodmark).",
+      );
+    let bloodmarks = 0;
+    for (const fm of marks) {
+      if (fm.kind === "bloodmark" && ++bloodmarks > 1)
+        return blocked("На предмет можно наложить только одну Bloodmark.");
+      if (fm.kind === "upgrade" && fm.modId) {
+        const m = r.mods[fm.modId];
+        if (!m) return blocked("Неизвестный модификатор в Upgrading Forgemark.");
+        for (const group of m.groups) {
+          if (families.has(group))
+            return blocked(
+              "Конфликт семейства " + group + " с Upgrading Forgemark.",
+            );
+          families.add(group);
+        }
+      }
+    }
+  }
   const free = remainingSlots(r, item, cap);
   if (free.prefix < 0 || free.suffix < 0)
     return blocked(
@@ -418,13 +745,36 @@ export function stateIssue(r: Rules, item: ItemState): Problem | undefined {
     return blocked("Редкость не подходит классу.");
   if (item.rarity === "Unique")
     return unknown("Нужны правила конкретного уникального предмета.");
+  const cap = limits(r, item);
+  if (item.quality > cap.absoluteQuality)
+    return blocked(
+      `Качество предмета не может превышать глобальный предел ${cap.absoluteQuality}%.`,
+    );
+  if (item.catalystQuality !== undefined) {
+    if (!r.dualQuality)
+      return blocked("Раздельное качество катализатора доступно только для особых баз вроде Grasping Mail.");
+    if (item.catalystQuality > cap.absoluteQuality)
+      return blocked(
+        `Качество катализатора не может превышать ${cap.absoluteQuality}%.`,
+      );
+  }
+  if (item.skillSockets !== undefined && !r.hasGrantedSkills)
+    return blocked("Гнёзда поддержки встроенного умения применимы только к предметам с умениями.");
+  const isCorruptMod = (id: string) =>
+    r.corrupted.has(id) || r.corruptionUpgrade.has(id);
   if (
     (item.corruptionValues &&
       (!item.corruption ||
-        !r.corrupted.has(item.corruption) ||
+        !isCorruptMod(item.corruption) ||
         !validValues(r.mods[item.corruption], item.corruptionValues))) ||
     (item.corruption &&
-      (!item.corrupted || !r.corrupted.has(item.corruption))) ||
+      (!item.corrupted || !isCorruptMod(item.corruption))) ||
+    (item.secondCorruptionValues &&
+      (!item.secondCorruption ||
+        !isCorruptMod(item.secondCorruption) ||
+        !validValues(r.mods[item.secondCorruption], item.secondCorruptionValues))) ||
+    (item.secondCorruption &&
+      (!item.doubleCorrupted || !isCorruptMod(item.secondCorruption))) ||
     (item.doubleCorrupted && !item.corrupted)
   )
     return blocked("Некорректное состояние коррапта.");
@@ -433,16 +783,34 @@ export function stateIssue(r: Rules, item: ItemState): Problem | undefined {
     item.augments.some((x) => !r.augments.has(x))
   )
     return blocked("Вставки не соответствуют гнёздам базы.");
+  // Check augment uniqueness and Ancient Augment character-wide limit.
+  const seenLimited = new Set<string>();
+  const seenLimitGroups = new Set<string>();
+  for (const augId of item.augments) {
+    const lim = r.c.data.augments[augId]?.limit;
+    if (lim === "1") {
+      if (seenLimited.has(augId))
+        return blocked("Превышен лимит одинаковых вставок на предмете.");
+      seenLimited.add(augId);
+    } else if (lim) {
+      if (seenLimitGroups.has(lim))
+        return blocked(`Превышен лимит вставок группы «${lim}».`);
+      seenLimitGroups.add(lim);
+    }
+    if (isAncientAugment(r, augId) && item.hasOtherAncientAugment)
+      return blocked(
+        "На другом предмете персонажа уже установлен Ancient Augment (лимит — 1 на персонажа).",
+      );
+  }
   if (
     item.catalyst &&
     !(
       (r.jewel && r.c.consumables[item.catalyst] === "jewel_catalyst") ||
-      (["Ring", "Amulet"].includes(r.cls) &&
-        r.c.consumables[item.catalyst] === "catalyst")
+      (r.canCatalyst && r.c.consumables[item.catalyst] === "catalyst")
     )
   )
     return blocked("Тип катализатора не подходит базе.");
-  if (item.sockets > limits(r, item).sockets && !item.corrupted)
+  if (item.sockets > cap.sockets && !item.corrupted)
     return unknown("Неизвестный источник дополнительных гнёзд.");
   for (const [id, values] of Object.entries(item.implicitValues ?? {})) {
     if (!r.b.base.implicits.includes(id) || !validValues(r.mods[id], values))
@@ -450,15 +818,34 @@ export function stateIssue(r: Rules, item: ItemState): Problem | undefined {
   }
   if (item.hidden && (item.rarity !== "Rare" || !r.b.mechanisms?.desecrated))
     return blocked("Скрытое свойство недоступно.");
+  const hiddenValid = (id: string) =>
+    !!r.mods[id] &&
+    r.mods[id].generation_type === item.hidden!.side &&
+    (r.normal.has(id) ||
+      r.extraNormal.has(id) ||
+      r.desecrated.has(id) ||
+      activeInfluenceTags(item).some((t) => r.influencePools.get(t)?.has(id)));
   if (
-    item.hidden?.options?.some(
-      (id) =>
-        !r.mods[id] ||
-        r.mods[id].generation_type !== item.hidden!.side ||
-        (!r.normal.has(id) && !r.desecrated.has(id)),
-    )
+    item.hidden?.options?.some((id) => !hiddenValid(id)) ||
+    item.hidden?.previousOptions?.some((id) => !hiddenValid(id))
   )
     return blocked("Варианты раскрытия не подходят базе.");
+  if (item.forgemarks?.length) {
+    if (item.rarity !== "Rare")
+      return blocked("Метки кузни требуют редкий предмет.");
+    for (const fm of item.forgemarks) {
+      if (fm.kind === "upgrade" && (item.ilvl ?? 0) > 35)
+        return blocked(
+          "Upgrading Forgemark применима только к предметам с ilvl не выше 35.",
+        );
+      if (fm.kind === "bloodmark") {
+        if (fm.side !== "suffix")
+          return blocked("Bloodmark может занимать только слот суффикса.");
+        if ((item.ilvl ?? 0) < 65)
+          return blocked("Bloodmark требует уровень предмета не ниже 65.");
+      }
+    }
+  }
   for (const a of item.affixes) {
     const issue = sourceIssue(r, item, a);
     if (issue) return issue;
@@ -467,7 +854,7 @@ export function stateIssue(r: Rules, item: ItemState): Problem | undefined {
     if (a.values && !validValues(r.mods[a.modId], a.values))
       return blocked("Значения вне диапазона тира.");
     if (
-      (a.via || a.desecrated || r.desecrated.has(a.modId)) &&
+      (a.via || a.crafted || a.desecrated || r.desecrated.has(a.modId)) &&
       item.rarity !== "Rare"
     )
       return blocked("Для особого свойства нужна редкая вещь.");
@@ -485,9 +872,12 @@ const slotStats = new Set([
 // the shared part computed once. Affixes that change slot limits use the full check.
 function additionCheck(r: Rules, item: ItemState) {
   const base = combinationIssue(r, item);
-  const families = new Set(
-    item.affixes.flatMap((a) => r.mods[a.modId]?.groups ?? []),
-  );
+  const families = new Set([
+    ...item.affixes.flatMap((a) => r.mods[a.modId]?.groups ?? []),
+    ...(item.forgemarks ?? [])
+      .filter((fm) => fm.kind === "upgrade" && fm.modId)
+      .flatMap((fm) => r.mods[fm.modId!]?.groups ?? []),
+  ]);
   const abyss =
     Number(!!item.hidden) +
     item.affixes.filter(
@@ -527,8 +917,15 @@ function poolKey(
     item.rarity,
     item.ilvl,
     item.hidden?.side,
+    item.forgemarks?.map((fm) => [fm.kind, fm.side, fm.modId]),
     item.augments,
-    item.affixes.map((a) => [a.modId, a.via, a.desecrated, a.fractured]),
+    item.affixes.map((a) => [
+      a.modId,
+      a.via,
+      a.crafted,
+      a.desecrated,
+      a.fractured,
+    ]),
     minimum,
     side,
     lich,
@@ -573,6 +970,10 @@ function computePool(
 ) {
   const tags = [
     ...r.b.base.tags,
+    ...(r.extraNormal.size
+      ? r.b.base.implicits.flatMap((id) => r.mods[id]?.adds_tags ?? [])
+      : []),
+    ...activeInfluenceTags(item),
     ...item.affixes.flatMap((a) => r.mods[a.modId].adds_tags),
   ];
   const fits = additionCheck(r, item);

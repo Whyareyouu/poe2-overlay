@@ -352,3 +352,43 @@ test("all supported bases compute from known intrinsic rolls without a class whi
   }
   expect(classes.size).toBeGreaterThan(40);
 }, 15000);
+
+test("simultaneous Crafted and Fractured flags are preserved on import", () => {
+  const amu = copy(
+    "Amber Amulet",
+    '+12 to Strength (implicit)\n--------\n{ Crafted Prefix Modifier }\n+20% to Maximum Quality (crafted) (fractured)',
+  );
+  const res = importItem(c, amu);
+  expect(res).toMatchObject({
+    status: "calculated",
+    item: {
+      affixes: [
+        {
+          modId: "EssenceBreach",
+          via: currency("CurrencyCorruptedEssenceBreach"),
+          crafted: true,
+          fractured: true,
+        },
+      ],
+    },
+  });
+  // A Crafted modifier whose text matches a normal roll without a unique consumable source
+  // keeps crafted: true and asks for source clarification rather than passing as a free natural mod.
+  const unknownCrafted = copy(
+    "Rawhide Boots",
+    '{ Crafted Prefix Modifier }\n+10(10-19) to maximum Life (crafted)',
+  );
+  const resUnk = importItem(c, unknownCrafted);
+  expect(resUnk).toMatchObject({
+    status: "unknown",
+    draft: {
+      affixes: [
+        {
+          modId: "IncreasedLife1",
+          crafted: true,
+          unknownSource: true,
+        },
+      ],
+    },
+  });
+});

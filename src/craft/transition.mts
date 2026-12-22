@@ -7,6 +7,7 @@ export const actionRequest = z.strictObject({
   values: z.record(z.string(), z.array(z.int())).optional(),
   quality: z.int().positive().optional(),
   inputs: z.array(itemState).default([]),
+  leagueMode: z.enum(["league", "standard"]).optional(),
 });
 export type Request = z.infer<typeof actionRequest>;
 type Next = {
@@ -16,12 +17,22 @@ type Next = {
   count: number;
   player: boolean;
 };
-export type Applied = { status: "applied"; item: ItemState };
+export type Applied = {
+  status: "applied";
+  item: ItemState;
+  preservesOriginal?: boolean;
+};
 export type Result =
   | Problem
   | Next
   | Applied
-  | { status: "terminal"; outcome: string; baseId?: string };
+  | {
+      status: "terminal";
+      outcome: string;
+      baseId?: string;
+      recoveredAugments?: string[];
+      preservesOriginal?: boolean;
+    };
 export function ready(
   step: string,
   options: string[],
@@ -30,6 +41,11 @@ export function ready(
 ): Next {
   return { status: "ready", step, options, player, count };
 }
-export function applied(item: ItemState): Applied {
-  return { status: "applied", item };
+export function applied(
+  item: ItemState,
+  extra?: { preservesOriginal?: boolean },
+): Applied {
+  return extra?.preservesOriginal
+    ? { status: "applied", item, preservesOriginal: true }
+    : { status: "applied", item };
 }

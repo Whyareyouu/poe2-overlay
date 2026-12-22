@@ -69,6 +69,7 @@ export type CraftSessionAction =
           | "limits"
           | "manualPrices"
           | "basePrice"
+          | "missSalvage"
           | "selectedStrategy"
         >
       >;

@@ -73,6 +73,7 @@ export function registerCraft(
     return priceSheetFromBook(book, {
       manual: session.manualPrices,
       basePrice: session.basePrice,
+      missSalvage: session.missSalvage,
       unit: cfg.currency as "Auto" | "Exalted" | "Chaos" | "Divine",
       league: book?.League || cfg.league || session.league,
     });
@@ -357,7 +358,8 @@ export function registerCraft(
           patch.goal !== undefined ||
           patch.limits !== undefined ||
           patch.manualPrices !== undefined ||
-          patch.basePrice !== undefined;
+          patch.basePrice !== undefined ||
+          patch.missSalvage !== undefined;
         session = {
           ...session,
           ...patch,
@@ -506,6 +508,7 @@ export function registerCraft(
           limits: session.limits,
           manualPrices: session.manualPrices,
           basePrice: session.basePrice,
+          missSalvage: session.missSalvage,
           pinned: session.pinned,
           collapsed: session.collapsed,
         };

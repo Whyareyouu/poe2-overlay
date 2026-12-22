@@ -220,3 +220,51 @@ test("the builder validates input and does not apply an uncertain import", () =>
     run({ kind: "inspect", item: ring.item, goal: [group([], 0)] }),
   ).toThrow();
 });
+
+test("explicit fractured mod requirement and open_slot condition validate reachability", () => {
+  const boots = item("Rawhide Boots", {
+    affixes: [
+      { modId: "MovementVelocity5", values: [30] },
+      { modId: "FireResist6", values: [34] },
+      { modId: "ColdResist6", values: [34] },
+      { modId: "LightningResist6", values: [34] },
+    ],
+  });
+  // Already has MovementVelocity5, NOT fractured -> requiring fractured: true stays PENDING (does not stop!).
+  const fracGoal: Objective = [
+    group([{ kind: "mod", modId: "MovementVelocity5", minimum: [null], better: true, fractured: true }]),
+  ];
+  expect(assess(boots, fracGoal).status).toBe("pending");
+  // If MovementVelocity5 IS fractured -> MET!
+  const metFrac = {
+    ...boots,
+    affixes: boots.affixes.map((a, i) => (i === 0 ? { ...a, fractured: true } : a)),
+  };
+  expect(assess(metFrac, fracGoal).status).toBe("met");
+  // If ANOTHER affix is fractured -> BLOCKED!
+  const blockedFrac = {
+    ...boots,
+    affixes: boots.affixes.map((a, i) => (i === 1 ? { ...a, fractured: true } : a)),
+  };
+  expect(assess(blockedFrac, fracGoal).status).toBe("blocked");
+
+  // Open suffix requirement: 3/3 suffixes -> PENDING (needs freeing a suffix).
+  const openSuffix: Objective = [
+    group([mod("MovementVelocity5")]),
+    group([{ kind: "open_slot", side: "suffix", min: 1 }]),
+  ];
+  expect(assess(boots, openSuffix).status).toBe("pending");
+  // With 2 suffixes -> MET!
+  expect(
+    assess({ ...boots, affixes: boots.affixes.slice(0, 3) }, openSuffix).status,
+  ).toBe("met");
+  // 3 required suffixes + 1 open suffix on a 3-suffix base -> BLOCKED!
+  expect(
+    assess(boots, [
+      group([mod("FireResist6")]),
+      group([mod("ColdResist6")]),
+      group([mod("LightningResist6")]),
+      group([{ kind: "open_slot", side: "suffix", min: 1 }]),
+    ]).status,
+  ).toBe("blocked");
+});

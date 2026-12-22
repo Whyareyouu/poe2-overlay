@@ -170,7 +170,11 @@ export function calculateItem(r: Rules, item: ItemState) {
     r.c.data.base_items[item.catalyst].tags
       .find((t) => t.endsWith("_catalyst") && t !== "jewel_catalyst")
       ?.replace(/_catalyst$/, "");
-  if (item.quality && (r.jewellery || r.jewel) && !catalyst)
+  const catQual = r.dualQuality ? (item.catalystQuality ?? 0) : item.quality;
+  if (
+    ((r.jewellery || r.jewel) && item.quality && !catalyst) ||
+    (r.dualQuality && (item.catalystQuality ?? 0) > 0 && !catalyst)
+  )
     issues.push({
       field: "catalyst",
       reason: "Уточните тип качества предмета.",
@@ -200,11 +204,11 @@ export function calculateItem(r: Rules, item: ItemState) {
       });
       return { id };
     }
-    const enhance = catalyst && m.implicit_tags.includes(catalyst);
+    const enhance = catalyst && catQual > 0 && m.implicit_tags.includes(catalyst);
     const rolled = m.stats.map(({ id: stat, min }, i) => {
       const raw = values?.[i] ?? min;
       const value = enhance
-        ? Math.trunc((raw * (100 + item.quality)) / 100)
+        ? Math.trunc((raw * (100 + catQual)) / 100)
         : raw;
       add(stat, value);
       return value;
@@ -220,6 +224,14 @@ export function calculateItem(r: Rules, item: ItemState) {
   if (item.corruption)
     explicits.push(
       roll(item.corruption, "corruptionValues", item.corruptionValues),
+    );
+  if (item.secondCorruption)
+    explicits.push(
+      roll(
+        item.secondCorruption,
+        "secondCorruptionValues",
+        item.secondCorruptionValues,
+      ),
     );
   const augments = item.augments.map((id, i) => {
     const effect = augmentStats(r, id);

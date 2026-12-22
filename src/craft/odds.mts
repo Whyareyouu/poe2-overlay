@@ -5,14 +5,22 @@ import {
   omenOptions,
 } from "./actions.mts";
 import { evaluateGoal, goalProgress, type Objective } from "./objective.mts";
-import { unknown, type ItemState, type Problem, type Rules } from "./rules.mts";
+import {
+  currency,
+  unknown,
+  type ItemState,
+  type Problem,
+  type Rules,
+} from "./rules.mts";
 import type { Request } from "./transition.mts";
 
-export const ODDS_ENGINE_VERSION = "1.0";
+export const ODDS_ENGINE_VERSION = "1.1";
+
+const CATALYSING_OMEN = currency("OmenOnExaltConsumeQuality");
 
 // Families whose random outcomes are modelled with confirmed mechanics & weights.
-// Corruption, Chance, desecration and auxiliary actions with unconfirmed weights
-// are surfaced separately as data gaps rather than normalized with guessed odds.
+// Corruption, Chance, desecration, Catalysing Exaltation and auxiliary actions with
+// unconfirmed weights are surfaced separately as data gaps rather than normalized with guessed odds.
 export const modelledFamilies = new Set([
   "UpgradeToMagic",
   "AddModToMagic",
@@ -25,6 +33,7 @@ export const modelledFamilies = new Set([
   "ModValues",
   "upgrade",
   "replace",
+  "flux",
 ]);
 
 const limitsDefault = {
@@ -59,6 +68,7 @@ export type UnfinishedBounds = {
 
 export type RiskMetrics = {
   loseCondition: number;
+  loseProtected?: number;
   brick: number;
   total: number;
 };
@@ -164,14 +174,14 @@ export function weightCoverage(r: Rules) {
   return { total, weighted, complete: total > 0 && weighted === total };
 }
 
-// Probabilities of the next random choice. Removal and fracturing pick any
+// Probabilities of the next random choice. Removal, fracturing and Flux pick any
 // eligible affix with equal chance; new affixes follow the base spawn weights.
 export function distribution(
   r: Rules,
   step: string,
   options: string[],
 ): number[] | Problem {
-  if (step === "remove" || step === "fracture")
+  if (step === "remove" || step === "fracture" || step === "flux")
     return options.map(() => 1 / options.length);
   if (step !== "add")
     return unknown("Вероятности шага «" + step + "» не подтверждены.");
@@ -302,6 +312,11 @@ function nextStep(
   if (result.step === "values")
     return { p: 1, item: rerolled(item, req, result.options) };
   if (result.player) return unknown("Шаг требует выбора игрока.");
+  if (result.step === "add" && req.omens.includes(CATALYSING_OMEN)) {
+    return unknown(
+      "Влияние Omen of Catalysing Exaltation на веса модификаторов не подтверждено в текущем снимке каталога — расчёт шанса невозможен (показаны только направление и расход качества).",
+    );
+  }
   const weights = distribution(r, result.step, result.options);
   if ("status" in weights) return weights;
   return { options: result.options, weights, step: result.step };
@@ -388,7 +403,9 @@ function hasTotalConditions(goal: Objective) {
 function valueSensitive(goal: Objective) {
   return goal.some((g) =>
     g.choices.some(
-      (c) => c.kind === "total" || c.minimum.some((v) => v !== null),
+      (c) =>
+        c.kind === "total" ||
+        (c.kind === "mod" && c.minimum.some((v) => v !== null)),
     ),
   );
 }
@@ -476,10 +493,12 @@ function enumerateRollVariants(
   });
 }
 
-function isBricked(r: Rules, item: ItemState, goal: Objective) {
+// Single shared reachability / irreversible-brick predicate used by BOTH
+// single-step exact odds and multi-step planner simulations.
+export function isGoalBricked(r: Rules, item: ItemState, goal: Objective) {
   if (item.mirrored || item.sanctified || item.doubleCorrupted) return true;
   if (item.corrupted) return true;
-  if (item.affixes.some((a) => a.fractured)) {
+  if (item.affixes.some((a) => a.fractured) || item.forgemarks?.length) {
     const check = evaluateGoal(r, item, goal);
     return check.status === "blocked";
   }
@@ -505,6 +524,11 @@ export function actionOdds(
     inputs: [],
     ...request,
   };
+  if (req.omens.includes(CATALYSING_OMEN)) {
+    return unknown(
+      "Влияние Omen of Catalysing Exaltation на веса модификаторов не подтверждено в текущем снимке каталога — расчёт шанса невозможен (показаны только направление и расход качества).",
+    );
+  }
   const start = goalProgress(r, item, goal);
   if (!start) return unknown("Уточните значения свойств исходного предмета.");
   if (!start.need) return unknown("Добавьте обязательное условие.");
@@ -543,6 +567,7 @@ export function actionOdds(
   let success = 0,
     progress = 0,
     loseCondition = 0,
+    loseProtected = 0,
     brick = 0,
     loss = 0,
     wanted = 0,
@@ -551,6 +576,7 @@ export function actionOdds(
     successes = 0;
 
   const hadMet = start.metGroups.some(Boolean);
+  const hadProtMet = start.protectedMetGroups.some(Boolean);
   for (let idx = 0; idx < leaves.length; idx++) {
     if (options.shouldCancel?.()) {
       aborted = true;
@@ -560,8 +586,10 @@ export function actionOdds(
     if (!leaf.item) {
       count++;
       const lost = hadMet;
+      const lostProt = hadProtMet;
       const isBrick = true;
       loseCondition += leaf.p * Number(lost);
+      loseProtected += leaf.p * Number(lostProt);
       brick += leaf.p * Number(isBrick);
       loss += leaf.p;
       continue;
@@ -579,11 +607,15 @@ export function actionOdds(
         const lost = start.metGroups.some(
           (was, g) => was && !state.metGroups[g],
         );
-        const br = !state.met && isBricked(r, variant, goal);
+        const lostProt = start.protectedMetGroups.some(
+          (was, g) => was && !state.metGroups[g],
+        );
+        const br = !state.met && isGoalBricked(r, variant, goal);
         if (state.met) successes++;
         success += p * Number(state.met);
         progress += (p * state.hits) / state.need;
         loseCondition += p * Number(lost);
+        loseProtected += p * Number(lostProt);
         brick += p * Number(br);
         loss += p * Number(lost || br);
         wanted += p * state.wanted;
@@ -601,11 +633,15 @@ export function actionOdds(
       if (!state) return unknown("Не удалось рассчитать итоговую вещь.");
       const p = leaf.p / k;
       const lost = start.metGroups.some((was, g) => was && !state.metGroups[g]);
-      const br = !state.met && isBricked(r, filled.item, goal);
+      const lostProt = start.protectedMetGroups.some(
+        (was, g) => was && !state.metGroups[g],
+      );
+      const br = !state.met && isGoalBricked(r, filled.item, goal);
       if (state.met) successes++;
       success += p * Number(state.met);
       progress += (p * state.hits) / state.need;
       loseCondition += p * Number(lost);
+      loseProtected += p * Number(lostProt);
       brick += p * Number(br);
       loss += p * Number(lost || br);
       wanted += p * state.wanted;
@@ -636,6 +672,7 @@ export function actionOdds(
     loss: clamp(loss),
     risk: {
       loseCondition: clamp(loseCondition),
+      loseProtected: clamp(loseProtected),
       brick: clamp(brick),
       total: clamp(loss),
     },
@@ -663,11 +700,15 @@ export function oddsTable(
   r: Rules,
   item: ItemState,
   goal: Objective,
-  options: OddsLimits & { includeUnmodelled?: boolean } = {},
+  options: OddsLimits & {
+    includeUnmodelled?: boolean;
+    includeLegacy?: boolean;
+  } = {},
 ) {
   const start = goalProgress(r, item, goal);
   const rows: OddsRow[] = [];
-  for (const { id, name } of availableActions(r, item)) {
+  const includeLegacy = options.includeLegacy ?? false;
+  for (const { id, name } of availableActions(r, item, { includeLegacy })) {
     const family = actionFamily(r, id);
     const isModelled = modelledFamilies.has(family);
     if (!isModelled) {
@@ -687,16 +728,24 @@ export function oddsTable(
       continue;
     }
     const variants =
-      family === "ModValues" ? [[]] : [[], ...omenOptions(r, item, id)];
+      family === "ModValues"
+        ? [[]]
+        : [[], ...omenOptions(r, item, id, { includeLegacy })];
     for (const omens of variants) {
-      const odds = actionOdds(r, item, goal, { id, omens }, options);
+      const odds = actionOdds(
+        r,
+        item,
+        goal,
+        { id, omens, leagueMode: includeLegacy ? "standard" : "league" },
+        options,
+      );
       if ("reason" in odds) {
         rows.push({
           id,
           name,
           omens,
           omenNames: omens.map((x) => r.c.data.base_items[x]?.name ?? x),
-          modelled: true,
+          modelled: !omens.includes(CATALYSING_OMEN),
           source: "gap",
           ...odds,
         });
@@ -946,15 +995,77 @@ export type BudgetOdds = {
 };
 
 // Closed-form for independent identical attempts with fixed cost.
+// When `firstAttemptOwned` is true, the 1st attempt uses the already-owned item
+// (spending only `attemptCost`), while each restart buys a replacement base minus salvage.
 export function budgetAttemptOdds(
   attemptSuccess: number,
   attemptCost: number,
   budget: number,
+  options: {
+    firstAttemptOwned?: boolean;
+    replacementBaseCost?: number;
+    missSalvage?: number;
+    allowRestart?: boolean;
+  } = {},
 ): BudgetOdds {
-  if (attemptCost <= 0 || budget <= 0) {
+  const p = Math.min(1, Math.max(0, attemptSuccess));
+  if (budget <= 0 || attemptCost < 0) {
     return {
       attempts: 0,
-      attemptSuccess,
+      attemptSuccess: p,
+      budgetSuccess: 0,
+      exhaustionChance: 1,
+      attemptCost,
+      budget,
+      remainder: Math.max(0, budget),
+    };
+  }
+  if (options.firstAttemptOwned) {
+    if (budget < attemptCost) {
+      return {
+        attempts: 0,
+        attemptSuccess: p,
+        budgetSuccess: 0,
+        exhaustionChance: 1,
+        attemptCost,
+        budget,
+        remainder: Math.max(0, budget),
+      };
+    }
+    const remAfterFirst = budget - attemptCost;
+    if (options.allowRestart === false) {
+      return {
+        attempts: 1,
+        attemptSuccess: p,
+        budgetSuccess: p,
+        exhaustionChance: 1 - p,
+        attemptCost,
+        budget,
+        remainder: remAfterFirst,
+      };
+    }
+    const extraPerTry =
+      attemptCost +
+      (options.replacementBaseCost ?? 0) -
+      (options.missSalvage ?? 0);
+    const extra =
+      extraPerTry > 0 ? Math.floor(remAfterFirst / extraPerTry) : 0;
+    const attempts = 1 + extra;
+    const budgetSuccess = 1 - Math.pow(1 - p, attempts);
+    return {
+      attempts,
+      attemptSuccess: p,
+      budgetSuccess,
+      exhaustionChance: 1 - budgetSuccess,
+      attemptCost,
+      budget,
+      remainder: remAfterFirst - extra * Math.max(0, extraPerTry),
+    };
+  }
+  if (attemptCost <= 0) {
+    return {
+      attempts: 0,
+      attemptSuccess: p,
       budgetSuccess: 0,
       exhaustionChance: 1,
       attemptCost,
@@ -963,7 +1074,6 @@ export function budgetAttemptOdds(
     };
   }
   const attempts = Math.floor(budget / attemptCost);
-  const p = Math.min(1, Math.max(0, attemptSuccess));
   const budgetSuccess = attempts > 0 ? 1 - Math.pow(1 - p, attempts) : 0;
   return {
     attempts,
@@ -974,6 +1084,27 @@ export function budgetAttemptOdds(
     budget,
     remainder: budget - attempts * attemptCost,
   };
+}
+
+// Expected cost to first success under independent identical retries:
+// Fresh bases: (B + F - (1 - p) * R) / p
+// First base owned: F + ((1 - p) / p) * (B + F - R)
+export function expectedRepeatCost(params: {
+  baseCost: number;
+  attemptCost: number;
+  missSalvage?: number;
+  successRate: number;
+  firstOwned?: boolean;
+}): number | null {
+  const { baseCost, attemptCost, missSalvage = 0, successRate, firstOwned } =
+    params;
+  if (successRate <= 0) return null;
+  if (successRate >= 1) return firstOwned ? attemptCost : baseCost + attemptCost;
+  const p = Math.min(1, Math.max(0, successRate));
+  const val = firstOwned
+    ? attemptCost + ((1 - p) / p) * (baseCost + attemptCost - missSalvage)
+    : (baseCost + attemptCost - (1 - p) * missSalvage) / p;
+  return Math.max(0, val);
 }
 
 export type BudgetSimulation = {

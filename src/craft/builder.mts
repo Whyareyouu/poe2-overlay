@@ -6,6 +6,8 @@ import {
   itemState,
   stateIssue,
   forcedFracture,
+  crafted,
+  influenceTagForMod,
   type Rules,
   type ItemState,
   type Target,
@@ -112,13 +114,18 @@ function inspect(
         : m.generation_type === "suffix"
           ? "Суффикс"
           : "";
+    const infTag = !via ? influenceTagForMod(r, modId) : undefined;
     const source = via
       ? name(via)
-      : r.corrupted.has(modId)
+      : r.corrupted.has(modId) || r.corruptionUpgrade.has(modId)
         ? "Коррапт"
         : r.desecrated.has(modId)
           ? "Десекрация"
-          : "Обычный";
+          : r.bloodmark.has(modId)
+            ? "Bloodmark"
+            : infTag
+              ? "Влияние · " + infTag
+              : "Обычный";
     return {
       modId,
       via,
@@ -134,9 +141,17 @@ function inspect(
   const options = goalSources(r).map((t) => {
     const check = checkGoal(r, item, [t]);
     const fractured = forcedFracture(r, t);
+    const isCraft = crafted(t);
     const manualIssue = stateIssue(r, {
       ...item,
-      affixes: [...item.affixes, { ...t, fractured }],
+      affixes: [
+        ...item.affixes,
+        {
+          ...t,
+          ...(isCraft ? { crafted: true } : {}),
+          ...(fractured ? { fractured: true } : {}),
+        },
+      ],
     });
     return {
       ...describe(t),
@@ -162,13 +177,19 @@ function inspect(
         values: a.values,
         source:
           (a.fractured ? "Закреплено · " : "") +
+          (a.crafted && !a.via ? "Crafted · " : "") +
           (a.desecrated ? "Десекрация" : info.source),
       };
     });
-  if (item.corruption && r.corrupted.has(item.corruption))
+  if (item.corruption && (r.corrupted.has(item.corruption) || r.corruptionUpgrade.has(item.corruption)))
     affixes.push({
       ...describe({ modId: item.corruption }),
       values: item.corruptionValues,
+    });
+  if (item.secondCorruption && (r.corrupted.has(item.secondCorruption) || r.corruptionUpgrade.has(item.secondCorruption)))
+    affixes.push({
+      ...describe({ modId: item.secondCorruption }),
+      values: item.secondCorruptionValues,
     });
   return {
     kind: "inspect" as const,

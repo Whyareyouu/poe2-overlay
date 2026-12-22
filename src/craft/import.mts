@@ -96,36 +96,76 @@ function readRolls(m: Mod, lines: string[]) {
 
 function candidates(r: Rules, item: ItemState, block: ModifierBlock) {
   const name = block.header?.match(/"([^"]+)"/)?.[1];
+  const isCraftedFlag =
+    !!block.flags?.crafted || block.tag === "crafted";
+  const isFracturedFlag =
+    !!block.flags?.fractured || block.tag === "fractured";
+  const isDesecratedFlag =
+    !!block.flags?.desecrated || block.tag === "desecrated";
   const implicit =
-    block.tag === "implicit" || /corrupt/i.test(block.header ?? "");
+    !!block.flags?.implicit ||
+    block.tag === "implicit" ||
+    /corrupt/i.test(block.header ?? "");
   const options: Affix[] = [];
-  function consider(modId: string, via?: string) {
+  function consider(modId: string, via?: string, forceCrafted = false) {
     const m = r.mods[modId];
     if (block.side && block.side !== m.generation_type) return;
     if (name && m.name && name !== m.name) return;
     if (!implicit && !via && m.required_level > (item.ilvl ?? 0)) return;
-    if (!implicit && !!crafted({ modId, via }) !== (block.tag === "crafted"))
-      return;
+    const willBeCrafted = forceCrafted || crafted({ modId, via });
+    if (!implicit && willBeCrafted !== isCraftedFlag) return;
     const values = readRolls(m, block.lines);
     if (!values) return;
     options.push({
       modId,
       values,
       ...(via ? { via } : {}),
-      ...(block.tag === "fractured" ? { fractured: true } : {}),
-      ...(block.tag === "desecrated" ? { desecrated: true } : {}),
+      ...(willBeCrafted ? { crafted: true } : {}),
+      ...(isFracturedFlag ? { fractured: true } : {}),
+      ...(isDesecratedFlag ? { desecrated: true } : {}),
     });
   }
   if (implicit) {
     for (const id of r.b.base.implicits) consider(id);
-    if (item.corrupted) for (const id of r.corrupted) consider(id);
+    if (item.corrupted) {
+      for (const id of r.corrupted) consider(id);
+      for (const id of r.corruptionUpgrade) consider(id);
+    }
   } else if (isAffix(block.tag)) {
-    for (const id of r.normal) consider(id);
-    if (block.tag === "desecrated") for (const id of r.desecrated) consider(id);
-    else
+    const naturalIds = new Set([...r.normal, ...r.extraNormal]);
+    for (const set of r.influencePools.values())
+      for (const id of set) naturalIds.add(id);
+    if (isCraftedFlag) {
       for (const [via, rule] of r.guaranteed)
-        for (const id of rule.mods)
-          if (!r.normal.has(id) || block.tag === "crafted") consider(id, via);
+        for (const id of rule.mods) consider(id, via, true);
+      // If a copied Crafted modifier has no uniquely matched consumable source,
+      // preserve its Crafted flag via normal ID match with unknownSource so we
+      // never silently treat it as a free natural affix.
+      if (!options.length) {
+        for (const id of naturalIds) {
+          const m = r.mods[id];
+          if (block.side && block.side !== m.generation_type) continue;
+          if (name && m.name && name !== m.name) continue;
+          const values = readRolls(m, block.lines);
+          if (!values) continue;
+          options.push({
+            modId: id,
+            values,
+            crafted: true,
+            unknownSource: true,
+            ...(isFracturedFlag ? { fractured: true } : {}),
+          });
+        }
+      }
+    } else if (isDesecratedFlag) {
+      for (const id of r.normal) consider(id);
+      for (const id of r.desecrated) consider(id);
+    } else {
+      for (const id of naturalIds) consider(id);
+      if (isFracturedFlag) {
+        for (const id of r.bloodmark) consider(id);
+      }
+    }
   }
   return options;
 }
@@ -236,14 +276,29 @@ function readBlocks(
           reason: "Повтор встроенного свойства " + a.modId,
         });
       else values[a.modId] = a.values!;
-    } else if (r.corrupted.has(a.modId)) {
-      if (item.corruption)
-        issues.push({ field, reason: "Уточните свойства коррапта." });
-      else {
+    } else if (
+      r.corrupted.has(a.modId) ||
+      r.corruptionUpgrade.has(a.modId)
+    ) {
+      if (!item.corruption) {
         item.corruption = a.modId;
         item.corruptionValues = a.values;
+      } else if (item.doubleCorrupted && !item.secondCorruption) {
+        item.secondCorruption = a.modId;
+        item.secondCorruptionValues = a.values;
+      } else {
+        issues.push({ field, reason: "Уточните свойства коррапта." });
       }
-    } else item.affixes.push(a);
+    } else {
+      if (a.unknownSource) {
+        issues.push({
+          field,
+          reason:
+            "Свойство помечено как Crafted, но точный расходник (эссенция/сплав) не определён — подтвердите источник.",
+        });
+      }
+      item.affixes.push(a);
+    }
   }
   return unresolved;
 }

@@ -168,21 +168,40 @@ export function modifier(line: string, tag: string): Filter {
 export type ModifierBlock = {
   header?: string;
   tag: string;
+  flags?: {
+    crafted?: boolean;
+    fractured?: boolean;
+    desecrated?: boolean;
+    implicit?: boolean;
+    rune?: boolean;
+    enchant?: boolean;
+  };
   side?: "prefix" | "suffix";
   tier?: number;
   lines: string[];
 };
 
 function modHeader(line: string) {
-  const kind = line
-    .match(
-      /^\{\s*(Implicit|Rune|Augment|Enchant|Crafted|Desecrated|Fractured)\b/i,
-    )?.[1]
-    .toLowerCase();
-  const tag = kind === "augment" ? "rune" : (kind ?? "explicit");
+  const tags = [
+    ...line.matchAll(
+      /\b(Implicit|Rune|Augment|Enchant|Crafted|Desecrated|Fractured)\b/gi,
+    ),
+  ].map((m) => {
+    const k = m[1].toLowerCase();
+    return k === "augment" ? "rune" : k;
+  });
+  const tag = tags[0] ?? "explicit";
+  const flags = {
+    crafted: tags.includes("crafted") || undefined,
+    fractured: tags.includes("fractured") || undefined,
+    desecrated: tags.includes("desecrated") || undefined,
+    implicit: tags.includes("implicit") || undefined,
+    rune: tags.includes("rune") || undefined,
+    enchant: tags.includes("enchant") || undefined,
+  };
   const side = line.match(/\b(Prefix|Suffix) Modifier/i)?.[1][0].toUpperCase();
   const tier = line.match(/\bTier:\s*(\d+)/i)?.[1] ?? "";
-  return { tag, tiers: side ? [side + tier] : undefined };
+  return { tag, flags, tiers: side ? [side + tier] : undefined };
 }
 
 export function mergeAffixes(mods: Filter[]): Filter[] {
@@ -433,6 +452,7 @@ export function parseDescription(text: string) {
         block = {
           header: line,
           tag: header.tag,
+          flags: { ...header.flags },
           side: tier ? (tier.startsWith("P") ? "prefix" : "suffix") : undefined,
           tier: tier && tier.length > 1 ? Number(tier.slice(1)) : undefined,
           lines: [],
@@ -448,27 +468,58 @@ export function parseDescription(text: string) {
         )
       )
         continue;
+      const suffixTags = [
+        ...line.matchAll(
+          / \((implicit|rune|enchant|desecrated|crafted|fractured)\)/gi,
+        ),
+      ].map((m) => m[1].toLowerCase());
       const tag =
-        line.match(
-          / \((implicit|rune|enchant|desecrated|crafted|fractured)\)$/,
-        )?.[1] ??
+        suffixTags.at(-1) ??
         (line.startsWith("Grants Skill:")
           ? "skill"
           : (header?.tag ?? "explicit"));
       if (names.includes(line)) continue;
-      if (tag === "fractured") hasFracturedMod = true;
+      if (tag === "fractured" || suffixTags.includes("fractured"))
+        hasFracturedMod = true;
+      const lineFlags = {
+        crafted:
+          suffixTags.includes("crafted") || header?.flags?.crafted || undefined,
+        fractured:
+          suffixTags.includes("fractured") ||
+          header?.flags?.fractured ||
+          undefined,
+        desecrated:
+          suffixTags.includes("desecrated") ||
+          header?.flags?.desecrated ||
+          undefined,
+        implicit:
+          suffixTags.includes("implicit") ||
+          header?.flags?.implicit ||
+          undefined,
+        rune: suffixTags.includes("rune") || header?.flags?.rune || undefined,
+        enchant:
+          suffixTags.includes("enchant") || header?.flags?.enchant || undefined,
+      };
       const f = modifier(line, tag);
       f.tiers = header?.tiers?.slice();
       // Trade may merge identical lines. Keep their physical origin for crafting.
       if (block) {
         block.lines.push(line);
+        block.flags = {
+          crafted: block.flags?.crafted || lineFlags.crafted,
+          fractured: block.flags?.fractured || lineFlags.fractured,
+          desecrated: block.flags?.desecrated || lineFlags.desecrated,
+          implicit: block.flags?.implicit || lineFlags.implicit,
+          rune: block.flags?.rune || lineFlags.rune,
+          enchant: block.flags?.enchant || lineFlags.enchant,
+        };
         if (block.tag === "explicit" && tag !== "skill") block.tag = tag;
       } else if (
         f.id ||
         tag !== "explicit" ||
         (known.has(line) && line !== "Sanctified")
       ) {
-        blocks.push({ tag, lines: [line] });
+        blocks.push({ tag, flags: lineFlags, lines: [line] });
       }
       if (
         f.id ||

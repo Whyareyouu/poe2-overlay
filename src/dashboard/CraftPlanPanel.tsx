@@ -47,6 +47,9 @@ export function CraftPlanPanel({
   const [basePriceDraft, setBasePriceDraft] = useState(
     session.basePrice !== undefined ? String(session.basePrice) : "",
   );
+  const [missSalvageDraft, setMissSalvageDraft] = useState(
+    session.missSalvage !== undefined ? String(session.missSalvage) : "",
+  );
   const [budgetDraft, setBudgetDraft] = useState(
     session.limits.budget !== undefined ? String(session.limits.budget) : "",
   );
@@ -71,10 +74,13 @@ export function CraftPlanPanel({
     setBasePriceDraft(
       session.basePrice !== undefined ? String(session.basePrice) : "",
     );
+    setMissSalvageDraft(
+      session.missSalvage !== undefined ? String(session.missSalvage) : "",
+    );
     setBudgetDraft(
       session.limits.budget !== undefined ? String(session.limits.budget) : "",
     );
-  }, [session.basePrice, session.limits.budget]);
+  }, [session.basePrice, session.missSalvage, session.limits.budget]);
 
   async function dispatch(
     act: Parameters<typeof window.lens.craftSession>[0],
@@ -251,6 +257,31 @@ export function CraftPlanPanel({
                   />
                 </label>
                 <label>
+                  Выручка с промаха (Ex, опционально)
+                  <input
+                    type="number"
+                    min={0}
+                    step="any"
+                    placeholder="0"
+                    value={missSalvageDraft}
+                    onChange={(e) => setMissSalvageDraft(e.target.value)}
+                    onBlur={() => {
+                      const val = missSalvageDraft.trim()
+                        ? Number(missSalvageDraft)
+                        : undefined;
+                      void dispatch({
+                        kind: "update",
+                        patch: {
+                          missSalvage:
+                            val !== undefined && Number.isFinite(val) && val >= 0
+                              ? val
+                              : undefined,
+                        },
+                      });
+                    }}
+                  />
+                </label>
+                <label>
                   Режим бюджета (Ex, опционально)
                   <input
                     type="number"
@@ -280,6 +311,24 @@ export function CraftPlanPanel({
                 </label>
               </div>
               <div className="craft-exclusions">
+                <label className="row small">
+                  <input
+                    type="checkbox"
+                    checked={!!session.limits.includeLegacyConsumables}
+                    onChange={(e) =>
+                      void dispatch({
+                        kind: "update",
+                        patch: {
+                          limits: {
+                            ...session.limits,
+                            includeLegacyConsumables: e.target.checked,
+                          },
+                        },
+                      })
+                    }
+                  />
+                  Разрешить устаревшие/Standard омены (Greater Annulment, Coronation, Alchemy и др.)
+                </label>
                 <small>Исключить расходники из маршрутов:</small>
                 <div className="row wrap">
                   {commonExclusions.map(([id, label]) => {
@@ -565,11 +614,30 @@ export function CraftPlanPanel({
 
                       {activePlan.unfinishedBounds && (
                         <small className="neg">
-                          Незавершённых прогонов: {activePlan.unfinished} из{" "}
-                          {activePlan.runs}. Границы доли успехов с их учётом:{" "}
+                          Завершено: {activePlan.completed} · Обрезано по глубине:{" "}
+                          {activePlan.unfinished}
+                          {(activePlan.unknownRuns ?? 0) > 0
+                            ? ` · Неизвестный исход: ${activePlan.unknownRuns}`
+                            : ""}{" "}
+                          из {activePlan.runs}. Успех за горизонт:{" "}
+                          {pct(activePlan.horizonSuccess ?? activePlan.attemptSuccess)}{" "}
+                          · границы с учётом незавершённых:{" "}
                           {pct(activePlan.unfinishedBounds.low)}–
                           {pct(activePlan.unfinishedBounds.high)}.
                         </small>
+                      )}
+                      {plan.revealDecision && (
+                        <div className="craft-branches">
+                          <strong>
+                            Решение по текущим трём вариантам раскрытия (
+                            {plan.revealDecision.side})
+                          </strong>
+                          {plan.revealDecision.rerollNote && (
+                            <small className="muted">
+                              {plan.revealDecision.rerollNote}
+                            </small>
+                          )}
+                        </div>
                       )}
 
                       {activePlan.deltas.length > 0 && (

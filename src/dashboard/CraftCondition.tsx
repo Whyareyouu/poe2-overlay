@@ -66,12 +66,20 @@ export function ConditionDialog({
   manual?: boolean;
 }) {
   const values = "values" in view.assessment ? view.assessment.values : {};
-  const [total, setTotal] = useState(initial?.kind === "total");
+  const [mode, setMode] = useState<"mod" | "total" | "open_slot">(
+    initial?.kind ?? "mod",
+  );
   const [field, setField] = useState(
     initial?.kind === "total" ? initial.field : Object.keys(values)[0],
   );
   const [min, setMin] = useState(
     initial?.kind === "total" ? String(initial.min) : "",
+  );
+  const [slotSide, setSlotSide] = useState<"prefix" | "suffix">(
+    initial?.kind === "open_slot" ? initial.side : "suffix",
+  );
+  const [slotMin, setSlotMin] = useState(
+    initial?.kind === "open_slot" ? initial.min : 1,
   );
   const [query, search] = useState("");
   const [tag, filter] = useState("");
@@ -85,6 +93,9 @@ export function ConditionDialog({
   );
   const [better, setBetter] = useState(
     initial?.kind === "mod" && initial.better,
+  );
+  const [fractured, setFractured] = useState(
+    initial?.kind === "mod" && !!initial.fractured,
   );
   const [limits, setLimits] = useState<(number | null)[]>(
     initial?.kind === "mod" ? initial.minimum : [],
@@ -121,15 +132,18 @@ export function ConditionDialog({
         className="craft-form"
         onSubmit={(e) => {
           e.preventDefault();
-          if (total && Object.hasOwn(values, field))
+          if (mode === "total" && Object.hasOwn(values, field))
             save({ kind: "total", field, min: Number(min) });
-          else if (!total && selected && !(manual && selected.manualIssue))
+          else if (mode === "open_slot")
+            save({ kind: "open_slot", side: slotSide, min: slotMin });
+          else if (mode === "mod" && selected && !(manual && selected.manualIssue))
             save({
               kind: "mod",
               modId: selected.modId,
               via: selected.via,
               better,
               minimum: limits,
+              ...(fractured && !manual ? { fractured: true } : {}),
             });
         }}
       >
@@ -137,21 +151,55 @@ export function ConditionDialog({
           <div className="row">
             <button
               type="button"
-              className={"btn grow" + (!total ? " main" : "")}
-              onClick={() => setTotal(false)}
+              className={"btn grow" + (mode === "mod" ? " main" : "")}
+              onClick={() => setMode("mod")}
             >
               Модификатор
             </button>
             <button
               type="button"
-              className={"btn grow" + (total ? " main" : "")}
-              onClick={() => setTotal(true)}
+              className={"btn grow" + (mode === "total" ? " main" : "")}
+              onClick={() => setMode("total")}
             >
               Итоговый показатель
             </button>
+            <button
+              type="button"
+              className={"btn grow" + (mode === "open_slot" ? " main" : "")}
+              onClick={() => setMode("open_slot")}
+            >
+              Свободный слот
+            </button>
           </div>
         )}
-        {total ? (
+        {mode === "open_slot" ? (
+          <>
+            <label>
+              Сторона слота
+              <select
+                value={slotSide}
+                onChange={(e) =>
+                  setSlotSide(e.target.value as "prefix" | "suffix")
+                }
+              >
+                <option value="prefix">Префикс</option>
+                <option value="suffix">Суффикс</option>
+              </select>
+            </label>
+            <label>
+              Минимум свободных мест
+              <input
+                type="number"
+                min={1}
+                max={6}
+                value={slotMin}
+                onChange={(e) =>
+                  setSlotMin(Math.max(1, Math.min(6, Number(e.target.value) || 1)))
+                }
+              />
+            </label>
+          </>
+        ) : mode === "total" ? (
           Object.keys(values).length ? (
             <>
               <label>
@@ -256,6 +304,16 @@ export function ConditionDialog({
                     T{selected.tier} или лучше
                   </label>
                 )}
+                {!manual && (
+                  <label className="row">
+                    <input
+                      type="checkbox"
+                      checked={fractured}
+                      onChange={(e) => setFractured(e.target.checked)}
+                    />
+                    Должно быть закреплено (Fractured)
+                  </label>
+                )}
                 {selected.stats.map(
                   (s, i) =>
                     s.min !== s.max && (
@@ -303,9 +361,11 @@ export function ConditionDialog({
         <button
           className="btn main"
           disabled={
-            total
+            mode === "total"
               ? !Object.hasOwn(values, field)
-              : !selected || (manual && !!selected.manualIssue)
+              : mode === "open_slot"
+                ? false
+                : !selected || (manual && !!selected.manualIssue)
           }
         >
           <Check size={17} />

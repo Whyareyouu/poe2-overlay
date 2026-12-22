@@ -139,6 +139,15 @@ function spaces(free: NonNullable<Inspection["free"]>) {
 }
 
 function conditionLabel(view: Inspection, c: Condition) {
+  if (c.kind === "open_slot")
+    return (
+      <>
+        Свободный {c.side === "prefix" ? "префикс" : "суффикс"} ≥ {c.min}
+        <small>
+          Сейчас свободно · {view.free?.[c.side] ?? "—"}
+        </small>
+      </>
+    );
   if (c.kind === "total")
     return (
       <>
@@ -157,6 +166,7 @@ function conditionLabel(view: Inspection, c: Condition) {
       {o.label}
       <small>
         {description(o, c.better)}
+        {c.fractured ? " · Закреплено" : ""}
         {c.minimum.some((n) => n !== null) ? " · ≥ " + rolls(o, c.minimum) : ""}
       </small>
     </>
@@ -504,7 +514,20 @@ function Builder({ catalog }: { catalog: Catalog }) {
                 )}
               </div>
             ))}
-            {item.hidden && <p>Скрытое свойство · {item.hidden.side}</p>}
+            {item.hidden && (
+              <p>
+                Скрытое свойство · {item.hidden.side}
+                {item.hidden.options
+                  ? ` (показано 3 варианта${item.hidden.reroll ? ", доступен переброс Echoes" : ""})`
+                  : ""}
+              </p>
+            )}
+            {item.forgemarks?.map((fm, i) => (
+              <p key={i}>
+                Метка кузни · {fm.kind} ({fm.side}
+                {fm.minimum > 0 ? `, мин. ${fm.minimum}` : ""})
+              </p>
+            ))}
             {view?.augments.map((s, i) => (
               <div key={i}>
                 {s}
@@ -634,6 +657,18 @@ function Builder({ catalog }: { catalog: Catalog }) {
                         </option>
                       ))}
                     </select>
+                  )}
+                  {g.priority === "required" && (
+                    <label className="row small" title="Исключить шаги, рискующие потерять это условие даже временно">
+                      <input
+                        type="checkbox"
+                        checked={!!g.protect}
+                        onChange={(e) =>
+                          update(i, { protect: e.target.checked || undefined })
+                        }
+                      />
+                      Нельзя терять
+                    </label>
                   )}
                   <span className="right muted">
                     {progress?.[i]?.hits ?? "—"} / {g.count}

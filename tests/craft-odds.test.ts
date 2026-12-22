@@ -7,6 +7,7 @@ import {
   budgetAttemptOdds,
   distribution,
   evaluateBranchTree,
+  expectedRepeatCost,
   formatZeroSuccesses,
   oddsTable,
   simulateBranchTree,
@@ -323,4 +324,95 @@ test("cross-class single-step odds on real PoE 2 catalog without UI", () => {
   if (Array.isArray(dist)) {
     expect(dist.reduce((a, b) => a + b, 0)).toBeCloseTo(1, 10);
   }
+});
+
+test("Catalysing Exaltation returns unknown gap (never fake unweighted odds); Flux is exact; owned-base budget & salvage R match audit formulas", () => {
+  // 1. Catalysing Exaltation gap check.
+  const ring = makeItem("Breach Ring", {
+    rarity: "Rare",
+    quality: 20,
+    catalyst: currency("CurrencyJewelleryQualityLife"),
+    affixes: [{ modId: "FireResist6", values: [34] }],
+  });
+  const ringRules = rulesFor(snapshot.catalog, ring.baseId);
+  const catOdds = actionOdds(
+    ringRules,
+    ring,
+    [reqGroup([mod("IncreasedLife8")])],
+    {
+      id: currency("CurrencyAddModToRare"),
+      omens: [currency("OmenOnExaltConsumeQuality")],
+    },
+  );
+  expect(catOdds.status).toBe("unknown");
+
+  // 2. Repro D boots: Exalted (44) vs Greater (21) vs Perfect (12) vs Hysteria (3) + protect risk!
+  const boots = makeItem("Rawhide Boots", {
+    rarity: "Rare",
+    affixes: [
+      { modId: "FireResist1", values: [6] },
+      { modId: "ColdResist1", values: [6] },
+      { modId: "Dexterity1", values: [5] },
+    ],
+  });
+  const r = rulesFor(snapshot.catalog, boots.baseId);
+  const goal30: Objective = [
+    reqGroup([mod("MovementVelocity5")]),
+    { ...reqGroup([mod("FireResist1")]), protect: true },
+    { ...reqGroup([mod("ColdResist1")]), protect: true },
+  ];
+  const ex = actionOdds(r, boots, goal30, { id: currency("CurrencyAddModToRare") });
+  const gr = actionOdds(r, boots, goal30, { id: currency("CurrencyAddModToRare2") });
+  const pf = actionOdds(r, boots, goal30, { id: currency("CurrencyAddModToRare3") });
+  const hy = actionOdds(r, boots, goal30, { id: currency("CurrencyCorruptedEssenceHysteria") });
+  expect(ex.status === "exact" && ex.success).toBeCloseTo(2 / 44, 6);
+  expect(gr.status === "exact" && gr.success).toBeCloseTo(2 / 21, 6);
+  expect(pf.status === "exact" && pf.success).toBeCloseTo(2 / 12, 6);
+  expect(hy.status === "exact" && hy.success).toBeCloseTo(1 / 3, 6);
+  expect(hy.status === "exact" && hy.risk.loseProtected).toBeCloseTo(2 / 3, 6);
+
+  // 3. Deterministic Flux odds = 100% success, 0% risk!
+  const bootsFire = makeItem("Rawhide Boots", {
+    rarity: "Rare",
+    affixes: [{ modId: "FireResist7", values: [38] }],
+  });
+  const fluxOdds = actionOdds(
+    r,
+    bootsFire,
+    [reqGroup([mod("ColdResist7")])],
+    { id: currency("CurrencyArcaneFluxCold") },
+  );
+  expect(fluxOdds.status).toBe("exact");
+  if ("success" in fluxOdds) {
+    expect(fluxOdds.success).toBe(1);
+    expect(fluxOdds.risk.total).toBe(0);
+  }
+
+  // 4. Owned-base budget: step=2, base=8, budget=12 -> 2 attempts (NOT 1)!
+  const ownedBudget = budgetAttemptOdds(0.25, 2, 12, {
+    firstAttemptOwned: true,
+    replacementBaseCost: 8,
+  });
+  expect(ownedBudget.attempts).toBe(2);
+  expect(ownedBudget.budgetSuccess).toBeCloseTo(1 - 0.75 * 0.75, 10);
+
+  // 5. Repeat cost with salvage R: B=8, F=2, R=3, p=0.25 -> 31 (fresh) and 23 (owned 1st base)!
+  expect(
+    expectedRepeatCost({
+      baseCost: 8,
+      attemptCost: 2,
+      missSalvage: 3,
+      successRate: 0.25,
+      firstOwned: false,
+    }),
+  ).toBeCloseTo(31, 10);
+  expect(
+    expectedRepeatCost({
+      baseCost: 8,
+      attemptCost: 2,
+      missSalvage: 3,
+      successRate: 0.25,
+      firstOwned: true,
+    }),
+  ).toBeCloseTo(23, 10);
 });
