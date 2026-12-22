@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { ArrowLeft, ClipboardPaste } from "lucide-react";
 import { Slot } from "./shared";
+import { CATEGORY_ICON, craftItemIcon } from "./craftArt";
 import {
   CATEGORY_BY_ID,
   CATEGORY_GROUPS,
@@ -129,7 +130,10 @@ export function CraftBasePicker({
         onClick={() => pickCategory(type.id)}
       >
         <span className="wl-entry-art">
-          <Slot base={type.sampleBase} />
+          <Slot
+            base={type.sampleBase}
+            icon={CATEGORY_ICON[type.id] ?? craftItemIcon(undefined, type.sampleBase, type.classes[0])}
+          />
         </span>
         <span>{type.label}</span>
       </button>
@@ -261,16 +265,12 @@ export function CraftBasePicker({
                         }}
                       >
                         <span className="wl-entry-art lg">
-                          <Slot base={group.name} />
+                          <Slot
+                            base={group.name}
+                            icon={craftItemIcon(defaultVar.id, group.name, group.cls)}
+                          />
                         </span>
-                        <span className="wl-entry-meta">
-                          <span>{group.name}</span>
-                          <small className="muted">
-                            {group.variants.length > 1
-                              ? `${group.variants.length} версии · ур. ${group.variants[0].level}–${defaultVar.level}`
-                              : `Ур. ${defaultVar.level}`}
-                          </small>
-                        </span>
+                        <span>{group.name}</span>
                       </button>
                     );
                   })
@@ -302,33 +302,16 @@ export function CraftBasePicker({
               >
                 <div className="row">
                   <span className="wl-entry-art xl">
-                    <Slot base={activeVariant.name} />
+                    <Slot
+                      base={activeVariant.name}
+                      icon={craftItemIcon(activeVariant.id, activeVariant.name, activeVariant.cls)}
+                    />
                   </span>
                   <div>
                     <h3 className="wl-serif-h3">{activeVariant.name}</h3>
                     <small className="muted">{activeVariant.cls}</small>
                   </div>
                 </div>
-
-                {selectedGroup.variants.length > 1 && (
-                  <fieldset className="wl-version-fieldset">
-                    <legend>Версия базы</legend>
-                    {selectedGroup.variants.map((v) => (
-                      <label key={v.id} className="wl-version-opt">
-                        <input
-                          type="radio"
-                          name="version"
-                          value={v.id}
-                          checked={activeVariant.id === v.id}
-                          onChange={() => setPickedBaseId(v.id)}
-                        />
-                        <span>
-                          Ур. {v.level} · {v.id.split("/").pop()}
-                        </span>
-                      </label>
-                    ))}
-                  </fieldset>
-                )}
 
                 <label>
                   Уровень предмета (iLvl)

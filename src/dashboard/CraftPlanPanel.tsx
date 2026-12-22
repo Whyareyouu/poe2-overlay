@@ -477,7 +477,7 @@ export function CraftPlanPanel({
           {comparison && comparison.recommended.length > 0 && (
             <div className="wl-strat-grid" role="tablist" aria-label="Стратегия крафта">
               {(
-                ["balanced", "economical", "max_chance", "safe"] as StrategyId[]
+                ["balanced", "economical", "max_chance"] as StrategyId[]
               ).map((id) => {
                 const p = comparison.byStrategy[id];
                 const active = session.selectedStrategy === id;

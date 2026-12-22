@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { Modal, Slot } from "./shared";
+import { craftItemIcon } from "./craftArt";
 import {
   ConditionDialog,
   ConditionPanel,
@@ -869,7 +870,10 @@ function Builder({ catalog }: { catalog: Catalog }) {
             <section className="panel wl-card">
               <div className="wl-item-head">
                 <span className="wl-entry-art xl">
-                  <Slot base={base?.name ?? ""} />
+                  <Slot
+                    base={base?.name ?? ""}
+                    icon={craftItemIcon(item.baseId, base?.name, base?.cls)}
+                  />
                 </span>
                 <div className="grow min-w-0">
                   <h3 className="wl-serif-h3">{base?.name ?? item.baseId}</h3>
