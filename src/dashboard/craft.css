@@ -1,242 +1,612 @@
 @scope (.dashboard .craft) {
   :scope {
     overflow-wrap: anywhere;
+    position: relative;
   }
-  .craft-base,
-  .craft-columns,
-  .craft-body,
-  .craft-group,
-  .craft-form,
-  .craft-filters {
-    display: grid;
-    gap: 14px;
+
+  /* Typography & Helpers */
+  .wl-serif-h2 {
+    font: 22px Georgia, "Times New Roman", serif;
+    color: var(--light);
+    margin: 0;
   }
-  .craft-base {
-    grid-template-columns: 1fr 1.6fr 78px 110px 108px;
-    padding: 16px 20px;
-    margin-bottom: 18px;
-    align-items: end;
+  .wl-serif-h3 {
+    font: 18px Georgia, "Times New Roman", serif;
+    color: var(--light);
+    margin: 0;
   }
-  .craft-columns {
-    grid-template-columns: minmax(0, 0.94fr) minmax(0, 1.06fr);
-    align-items: start;
-    gap: 18px;
+  .wl-full {
+    width: 100%;
   }
-  .craft-body {
-    padding: 20px;
-    line-height: 1.45;
-    grid-template-columns: minmax(0, 1fr);
+  .wl-pad {
+    padding: 14px 16px;
   }
-  .craft-body h3 {
-    margin-bottom: 5px;
+  .wl-right {
+    text-align: right;
   }
+  .min-w-0 {
+    min-width: 0;
+  }
+  .wl-sm-btn {
+    height: 32px;
+    padding: 0 11px;
+    font-size: 13px;
+  }
+  .wl-icon-btn {
+    height: 30px;
+    min-width: 30px;
+    padding: 0 8px;
+  }
+
+  /* Inputs */
   label,
   small {
     display: block;
     color: var(--muted);
     font-size: 13px;
   }
-  small {
-    margin-top: 4px;
-  }
-  input:not([type="checkbox"]),
+  input:not([type="checkbox"]):not([type="radio"]),
   select,
   textarea {
     width: 100%;
     min-width: 0;
     height: 36px;
-    font: 14px "Segoe UI";
+    font: 14px "Segoe UI", system-ui, sans-serif;
     color: #eee7da;
-    background: #121313;
+    background: #111212;
     border: 1px solid #494237;
-    border-radius: 3px;
-    padding: 5px 8px;
+    border-radius: 4px;
+    padding: 5px 9px;
+    accent-color: #e4bb7d;
   }
-  label:not(.row) > input,
-  label > select {
+  input:focus,
+  select:focus,
+  textarea:focus {
+    outline: none;
+    border-color: #d9b070;
+  }
+  label:not(.row):not(.wl-check):not(.wl-version-opt) > input,
+  label:not(.row) > select {
     margin-top: 5px;
   }
   textarea {
-    min-height: 200px;
-    font:
-      13px/1.5 Consolas,
-      monospace;
+    min-height: 190px;
+    height: auto;
+    font: 13px/1.5 Consolas, monospace;
     resize: vertical;
   }
-  .craft-group {
-    border-top: 1px solid var(--line);
-    padding-top: 16px;
-    gap: 10px;
+  input[type="checkbox"],
+  input[type="radio"] {
+    accent-color: #e4bb7d;
   }
-  .craft-group select {
-    width: auto;
-    max-width: 50%;
-  }
-  .craft-group .row {
-    flex-wrap: wrap;
-  }
-  .craft-group .grow {
-    font-size: 15px;
-    line-height: 1.45;
-  }
-  .plain.gold {
-    font-size: 14px;
-  }
-  .craft-roll {
+  .wl-check {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
+    align-items: flex-start;
+    gap: 8px;
+    color: #ded8cc;
+    cursor: pointer;
+    font-size: 13px;
+    line-height: 1.4;
   }
-  .craft-roll input:not([type="checkbox"]) {
-    width: 115px;
+  .wl-check input {
+    margin-top: 2px;
     flex-shrink: 0;
   }
-  .row .grow {
+
+  /* Custom scrollbars */
+  .wl-scroll::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  .wl-scroll::-webkit-scrollbar-thumb {
+    background: #5a4b36;
+    border-radius: 3px;
+  }
+
+  /* Unified Page Header */
+  .wl-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 20px 0 14px;
+  }
+  .wl-header h1 {
+    font: 28px Georgia, "Times New Roman", serif;
+    color: var(--light);
+    margin: 0;
+  }
+  .wl-header-left,
+  .wl-header-right {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
     min-width: 0;
   }
-  .craft-body dl {
-    margin: 0;
-  }
-  .craft-body dl div {
+  .wl-proj-inline {
     display: flex;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 7px 0;
-    border-top: 1px solid var(--line);
-    font-size: 14px;
-  }
-  dd {
-    color: var(--gold);
-    margin: 0;
-  }
-  dialog {
-    width: min(610px, 94vw);
-    max-height: 92vh;
-  }
-  .craft-filters {
-    grid-template-columns: 1.6fr 1fr 1fr;
-    gap: 8px;
-  }
-  .craft-filters.craft-filters-4 {
-    grid-template-columns: 1.5fr 0.9fr 1fr 0.9fr;
-  }
-  .craft-projects {
-    padding: 10px 16px;
-    margin-bottom: 14px;
     align-items: center;
+    gap: 8px;
   }
-  .craft-projects select {
+  .wl-proj-inline select {
     width: auto;
-    min-width: 220px;
+    min-width: 170px;
+    max-width: 240px;
     height: 32px;
+    font-size: 13px;
   }
-  .craft-item-meta {
-    padding: 8px 10px;
-    background: #121312;
-    border: 1px solid var(--line);
-    border-radius: 4px;
+  .wl-settings-btn {
+    position: relative;
+  }
+  .wl-dot-warn {
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    background: #f0c07b;
+    display: inline-block;
+  }
+
+  /* Sub-tabs matching Wraeclast Lens .tabs */
+  .wl-subtabs {
+    display: flex;
+    align-items: center;
+    gap: 24px;
+    border-bottom: 1px solid #423a2e;
+    margin-bottom: 18px;
+  }
+  .wl-subtab {
+    background: none;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    color: #bbb6ac;
+    font-size: 14px;
+    padding: 0 2px 10px;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    margin-bottom: -1px;
+  }
+  .wl-subtab:hover {
+    color: var(--light);
+  }
+  .wl-subtab.on {
+    color: var(--gold);
+    border-bottom-color: #e5ba79;
+    font-weight: 500;
+  }
+  .wl-tab-badge {
+    font-size: 12px;
+    padding: 1px 6px;
+    border-radius: 3px;
+    background: #25221b;
+    border: 1px solid #494032;
+    color: #d9c095;
+  }
+
+  /* 2-Column Workspace (.activity) */
+  .wl-activity {
+    display: grid;
+    grid-template-columns: minmax(285px, 37fr) minmax(0, 63fr);
+    gap: 20px;
+    align-items: start;
+  }
+  .wl-left-col,
+  .wl-plan-col {
+    display: grid;
+    gap: 16px;
+    min-width: 0;
+  }
+  .wl-card {
+    padding: 16px;
+    display: grid;
+    gap: 12px;
+  }
+
+  /* Item Summary Card */
+  .wl-item-head {
+    display: flex;
     align-items: center;
     gap: 12px;
   }
-  .craft-item-meta select {
-    width: auto;
-    min-width: 150px;
-    height: 30px;
-  }
-  .craft-aug-editor select {
-    flex: 1 1 200px;
-    height: 32px;
-  }
-  .craft-affix-row {
-    display: grid;
-    gap: 6px;
-    padding-bottom: 8px;
-    border-bottom: 1px solid #24211c;
-  }
-  .craft-inline-rolls {
-    gap: 8px;
-  }
-  .craft-hidden-badge {
-    padding: 8px 10px;
-    background: #1b1724;
-    border: 1px solid #59447a;
-    border-radius: 4px;
-    color: #d6c3f5;
-  }
-  .craft-presets {
-    display: grid;
-    gap: 8px;
-    padding: 10px 12px;
-    background: #141412;
-    border: 1px solid var(--line);
-    border-radius: 4px;
-  }
-  .craft-tier-picker {
-    display: grid;
-    gap: 6px;
-  }
-  .craft-tier-pill {
-    display: inline-flex;
-    flex-direction: column;
+  .wl-item-actions {
+    display: flex;
     align-items: center;
-    padding: 4px 9px;
-    background: #151412;
-    border: 1px solid #494237;
-    border-radius: 4px;
-    color: #e8decb;
-    cursor: pointer;
-    font-size: 13px;
-    line-height: 1.2;
+    gap: 6px;
+    flex-shrink: 0;
   }
-  .craft-tier-pill small {
-    font-size: 10px;
+  .wl-item-details {
+    border-top: 1px solid #353028;
+    padding-top: 10px;
+  }
+  .wl-item-details summary {
+    cursor: pointer;
+    user-select: none;
+  }
+  .wl-item-body {
+    display: grid;
+    gap: 10px;
+    padding-top: 10px;
+  }
+  .wl-meta-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(74px, 1fr));
+    gap: 8px;
+  }
+  .wl-meta-row input,
+  .wl-meta-row select {
+    height: 30px;
+    font-size: 13px;
+    padding: 3px 6px;
+  }
+  .wl-affix-line,
+  .wl-affix-row {
+    padding: 5px 0;
+    border-bottom: 1px solid #26231d;
+  }
+  .wl-affix-text {
+    color: #b8c2f4;
+    font-size: 13.5px;
+  }
+  .wl-affix-frac {
+    color: #f3d49b;
+    font-size: 13.5px;
+  }
+  .wl-affix-row .wl-affix-actions {
+    opacity: 0.45;
+    transition: opacity 120ms ease;
+  }
+  .wl-affix-row:hover .wl-affix-actions,
+  .wl-affix-row:focus-within .wl-affix-actions {
+    opacity: 1;
+  }
+  .wl-stats-dl {
+    margin: 4px 0 0;
+  }
+  .wl-stats-dl div {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 5px 0;
+    border-top: 1px solid var(--line);
+    font-size: 13px;
+  }
+  .wl-stats-dl dd {
+    color: var(--gold);
     margin: 0;
   }
-  .craft-tier-pill.active {
-    border-color: var(--gold);
-    background: #332919;
-    color: var(--gold);
+
+  /* Goals Card */
+  .wl-goal-list {
+    display: grid;
   }
-  .craft-tier-pill.dim {
-    opacity: 0.55;
+  .wl-goal-group {
+    padding: 10px 0;
+    border-bottom: 1px solid #403a30;
+    display: grid;
+    gap: 6px;
   }
-  .craft-picked-chips {
+  .wl-goal-controls {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
-  }
-  .craft-chip {
-    display: inline-flex;
     align-items: center;
-    gap: 5px;
-    padding: 3px 8px;
-    background: #231e16;
-    border: 1px solid #6b5537;
-    border-radius: 3px;
-    color: #ead7b4;
-    font-size: 12px;
-    cursor: pointer;
+    gap: 8px;
   }
-  .craft-inline-missing {
+  .wl-goal-controls select {
+    width: auto;
+    height: 28px;
+    font-size: 12px;
+    padding: 2px 6px;
+  }
+  .wl-goal-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+    align-items: center;
+  }
+  .wl-goal-btn {
+    text-align: left;
+    font-size: 14px;
+    line-height: 1.35;
+  }
+  .wl-goal-btn:hover {
+    text-decoration: underline;
+  }
+  .wl-goal-pending {
+    color: #f6dcad;
+  }
+  .wl-goal-del {
+    padding: 4px;
+    color: var(--muted);
+  }
+  .wl-goal-del:hover {
+    color: #fff;
+  }
+  .wl-presets {
+    display: grid;
+    gap: 6px;
+    padding-top: 6px;
+    border-top: 1px solid #353028;
+  }
+
+  /* Strategy Cards */
+  .wl-strat-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .wl-strat {
+    background: #141514;
+    border: 1px solid #39342b;
+    border-radius: 5px;
+    padding: 10px 12px;
+    text-align: left;
+    color: #ded8cc;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    cursor: pointer;
+    transition: all 140ms ease;
+  }
+  .wl-strat:hover:not(:disabled) {
+    border-color: #6b583c;
+    background: #1b1915;
+  }
+  .wl-strat.active {
+    background: linear-gradient(145deg, #272116, #1a1712);
+    border-color: #d6aa66;
+    box-shadow: 0 0 0 1px rgba(214, 170, 102, 0.25);
+    color: #f6d69d;
+  }
+  .wl-strat:disabled {
+    opacity: 0.45;
+  }
+  .wl-strat-name {
+    font-size: 13.5px;
+    font-weight: 500;
+  }
+  .wl-strat-meta {
+    font-size: 12px;
+    color: var(--muted);
+  }
+
+  /* Ornate Hero Card (.wl-hero) */
+  .wl-hero {
+    background:
+      radial-gradient(ellipse at 18% 0%, rgba(146, 114, 67, 0.16), transparent 62%),
+      #151412;
+    border: 1px solid #927243;
+    border-radius: 4px;
+    box-shadow: inset 0 0 28px rgba(0, 0, 0, 0.45);
+    position: relative;
+  }
+  .wl-step-hero {
+    padding: 20px 22px;
+    display: grid;
+    gap: 14px;
+  }
+  .wl-step-title {
+    font: 20px Georgia, "Times New Roman", serif;
+    color: #fff0d6;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .wl-step-desc {
+    font-size: 14px;
+    color: #dcd4c6;
+    line-height: 1.45;
+  }
+  .wl-hero-kpis {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+    padding: 14px;
+    border-radius: 4px;
+    background: rgba(17, 18, 17, 0.85);
+    border: 1px solid #3c3428;
+  }
+  .wl-hero-kpi + .wl-hero-kpi {
+    border-left: 1px solid #342e24;
+    padding-left: 12px;
+  }
+  .wl-kpi-title {
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .wl-hero-kpi-val {
+    font: 24px Georgia, "Times New Roman", serif;
+    color: var(--light);
+    margin-top: 3px;
+  }
+  .wl-kpi-sub {
+    font-size: 12px;
+    color: #9c9589;
+    margin-top: 2px;
+  }
+
+  /* Empty / Met / Blocked States */
+  .wl-empty-plan,
+  .wl-met-card,
+  .wl-blocked-card {
+    padding: 22px;
+    display: grid;
+    gap: 12px;
+  }
+  .wl-missing-banner {
+    width: 100%;
+    justify-content: flex-start;
+    border-color: #8f6e39;
+    color: #f4d79e;
+  }
+
+  /* Inline Proposal Confirmation Card */
+  .wl-hud-inline {
+    background: linear-gradient(135deg, rgba(25, 23, 19, 0.96), rgba(16, 16, 15, 0.97));
+    border: 1px solid #8f6e39;
+    border-radius: 5px;
+    padding: 16px;
+    display: grid;
+    gap: 12px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  }
+  .wl-exp-rows {
     display: grid;
     gap: 8px;
-    padding: 10px 12px;
-    background: #1e1911;
-    border: 1px solid #755b34;
-    border-radius: 4px;
   }
-  .craft-inline-quote {
+  .wl-exp-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .wl-stepper {
+    display: flex;
+    align-items: center;
     gap: 6px;
-    padding: 4px 8px;
-    background: #141310;
-    border: 1px solid #3c3326;
+  }
+  .wl-step-btn {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+  }
+  .wl-step-input {
+    width: 56px !important;
+    height: 28px !important;
+    text-align: center;
+    padding: 2px 4px !important;
+  }
+
+  /* Contextual Well of Souls Comparator */
+  .wl-wos {
+    border-color: #7d60a8;
+    background:
+      radial-gradient(ellipse at 20% 0%, rgba(167, 139, 250, 0.16), transparent 60%),
+      #15131a;
+    padding: 18px 20px;
+    display: grid;
+    gap: 14px;
+  }
+  .wl-wos-icon {
+    color: #cbb5fc;
+  }
+  .wl-wos-eyebrow {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.12em;
+    color: #cbb5fc;
+    font-weight: 600;
+  }
+  .wl-wos-banner {
+    padding: 10px 12px;
     border-radius: 4px;
+    font-size: 13px;
+  }
+  .wl-wos-banner.ok {
+    background: #14231a;
+    border: 1px solid #3e7051;
+    color: #a7e6be;
+  }
+  .wl-wos-banner.reroll {
+    background: #2a2112;
+    border: 1px solid #b58c4b;
+    color: #f6d9a0;
+  }
+  .wl-wos-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .wl-wos-card {
+    padding: 12px;
+    border-radius: 5px;
+    border: 1px solid #4e465c;
+    background: #19181c;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .wl-wos-card.best {
+    background: #132218;
+    border-color: #4d9464;
+  }
+  .wl-wos-card.miss {
+    background: #1a1516;
+    border-color: #593535;
+    opacity: 0.85;
+  }
+  .wl-wos-tag {
+    align-self: flex-start;
+    padding: 2px 7px;
+    border-radius: 3px;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .wl-wos-tag.best {
+    background: #1e3d29;
+    color: #80d2ac;
+  }
+  .wl-wos-tag.partial {
+    background: #2b2638;
+    color: #cbb5fc;
+  }
+  .wl-wos-tag.miss {
+    background: #301b1b;
+    color: #ed9082;
+  }
+  .wl-wos-title {
+    font-weight: 600;
+    font-size: 14px;
+    color: #f4efe6;
+  }
+  .wl-wos-meta {
+    padding-top: 8px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    font-size: 12px;
+    color: var(--muted);
+    display: grid;
+    gap: 3px;
+  }
+
+  /* Details / Branches / Victims / Sandbox */
+  .wl-details {
+    padding: 14px 16px;
+  }
+  .wl-details summary {
+    cursor: pointer;
+    font-size: 14px;
+  }
+  .wl-details-body {
+    padding-top: 12px;
+    display: grid;
+    gap: 12px;
+  }
+  .craft-badges {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-left: auto;
+  }
+  .craft-badge {
+    font-size: 12px;
+    padding: 2px 8px;
+    border-radius: 3px;
+    background: #382c1a;
+    border: 1px solid #755b34;
+    color: var(--gold);
+  }
+  .craft-badge.dim {
+    background: #1c1c1a;
+    border-color: #3f3c36;
+    color: var(--muted);
   }
   .craft-victims,
   .craft-timeline,
+  .craft-branches,
   .craft-sandbox,
-  .craft-reveal-card,
   .craft-desecration-guide {
     display: grid;
     gap: 8px;
@@ -257,123 +627,6 @@
     border-top: 1px solid #26221c;
     font-size: 13px;
   }
-  .craft-timeline ol {
-    margin: 0;
-    padding-left: 20px;
-    display: grid;
-    gap: 8px;
-  }
-  .craft-reveal-grid {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 10px;
-  }
-  .craft-reveal-opt {
-    display: grid;
-    gap: 6px;
-    padding: 10px;
-    background: #171715;
-    border: 1px solid #3c352b;
-    border-radius: 4px;
-    align-content: start;
-  }
-  .craft-reveal-opt.met {
-    border-color: #4a8c57;
-    background: #132117;
-  }
-  .craft-reveal-opt.blocked {
-    border-color: #7c3832;
-    opacity: 0.7;
-  }
-  .craft-desecration-guide p {
-    margin: 0;
-    font-size: 13px;
-  }
-  .craft-options {
-    height: clamp(130px, 28vh, 285px);
-    overflow: auto;
-    border: 1px solid var(--line);
-    background: #121313;
-  }
-  .craft-options .plain,
-  .craft-options p {
-    display: block;
-    width: 100%;
-    padding: 10px 12px;
-    border-bottom: 1px solid var(--line);
-    font: 14px/1.35 "Segoe UI";
-  }
-  .craft-options .plain:hover,
-  .craft-options [aria-pressed="true"] {
-    background: #3a3123;
-    color: var(--gold);
-  }
-  .btn:disabled {
-    opacity: 0.55;
-  }
-  .craft-advanced {
-    display: grid;
-    gap: 18px;
-    margin-top: 18px;
-  }
-  .craft-strategies {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 10px;
-  }
-  .craft-strat-btn {
-    text-align: left;
-    padding: 10px 12px;
-    background: #141413;
-    border: 1px solid var(--line);
-    border-radius: 4px;
-    color: #e8decb;
-    cursor: pointer;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-  }
-  .craft-strat-btn.active {
-    border-color: var(--gold);
-    background: #241e16;
-  }
-  .craft-strat-btn:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
-  .craft-plan-detail {
-    display: grid;
-    gap: 12px;
-    padding-top: 12px;
-    border-top: 1px solid var(--line);
-  }
-  .craft-badges {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    margin-left: auto;
-  }
-  .craft-badge {
-    font-size: 12px;
-    padding: 2px 8px;
-    border-radius: 3px;
-    background: #382c1a;
-    border: 1px solid #755b34;
-    color: var(--gold);
-  }
-  .craft-badge.dim {
-    background: #1c1c1a;
-    border-color: #3f3c36;
-    color: var(--muted);
-  }
-  .craft-branches {
-    display: grid;
-    gap: 8px;
-    padding: 12px;
-    background: #121312;
-    border: 1px solid var(--line);
-    border-radius: 4px;
-  }
   .craft-branch-row {
     display: flex;
     justify-content: space-between;
@@ -381,85 +634,602 @@
     gap: 12px;
     padding-top: 8px;
     border-top: 1px solid #2b2720;
+    font-size: 13px;
   }
-  .craft-limits {
-    display: grid;
-    gap: 12px;
-    padding: 12px;
-    background: #121312;
-    border: 1px solid var(--line);
-    border-radius: 4px;
-  }
-  .craft-limits-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px;
-  }
-  .craft-exclusions,
-  .craft-manual-price,
-  .craft-expense-grid,
-  .craft-history-list,
-  .craft-deltas {
-    display: grid;
-    gap: 8px;
-  }
-  .craft-history-row {
-    padding: 10px 12px;
-    background: #131312;
-    border: 1px solid var(--line);
-    border-radius: 4px;
+  .craft-timeline ol {
+    margin: 0;
+    padding-left: 20px;
     display: grid;
     gap: 6px;
-  }
-  .craft-proposal {
-    border-color: #8f6e39;
+    font-size: 13px;
   }
   .craft-progress {
-    padding: 10px 12px;
+    padding: 10px 14px;
     background: #1b1812;
     border: 1px solid #594a30;
     border-radius: 4px;
     color: var(--gold);
+    font-size: 13.5px;
   }
-  .craft-gaps summary {
-    cursor: pointer;
-    color: var(--muted);
-    font-size: 13px;
+  .craft-hidden-badge {
+    padding: 7px 10px;
+    background: #1b1724;
+    border: 1px solid #59447a;
+    border-radius: 4px;
+    color: #d6c3f5;
   }
-  .craft-gaps ul {
-    margin: 8px 0 0;
-    padding-left: 18px;
-    font-size: 13px;
-    color: var(--muted);
+
+  /* Screen 1: Base Picker */
+  .wl-base-picker {
+    display: grid;
+    gap: 16px;
   }
-  .row.wrap {
+  .wl-bp-head {
+    display: flex;
     flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+  }
+  .wl-category-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.8fr) repeat(2, minmax(0, 1fr));
+    gap: 20px;
+    align-items: start;
+  }
+  .wl-category-column {
+    min-width: 0;
+    display: grid;
+    gap: 14px;
+  }
+  .wl-weapon-types {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    align-items: start;
+  }
+  .wl-category-group + .wl-category-group {
+    margin-top: 12px;
+  }
+  .wl-category-title {
+    margin: 0 0 4px;
+    padding: 4px 10px 6px;
+    color: var(--muted);
+    font-size: 13px;
+    font-weight: 600;
+    border-bottom: 1px solid #423a2e;
+  }
+  .wl-category-subtitle {
+    margin: 0;
+    padding: 8px 10px 2px;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 500;
+  }
+  .wl-catalog {
+    display: grid;
+    grid-template-columns: 200px minmax(0, 1fr) minmax(240px, 32%);
+    gap: 20px;
+    align-items: start;
+  }
+  .wl-cats {
+    max-height: 520px;
+    overflow: auto;
+    padding-right: 4px;
+  }
+  .wl-pick-col {
+    display: grid;
+    gap: 10px;
+    min-width: 0;
+  }
+  .wl-pick-list {
+    max-height: 450px;
+    overflow: auto;
+    display: grid;
+    gap: 2px;
+  }
+  .wl-category-back {
+    display: none;
+    justify-self: start;
+  }
+  .wl-entry {
+    display: flex;
+    align-items: center;
+    text-align: left;
+    gap: 10px;
+    padding: 6px 10px;
+    width: 100%;
+    background: transparent;
+    color: #e6dfd2;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    font-size: 14px;
+    cursor: pointer;
+  }
+  .wl-entry:hover {
+    background: #23231f;
+  }
+  .wl-entry[aria-pressed="true"] {
+    background: #30291f;
+    border-color: #896d41;
+    color: #f4d49b;
+  }
+  .wl-entry[aria-pressed="true"]::after {
+    content: "✓";
+    margin-left: auto;
+    color: #e4bb7d;
+  }
+  .wl-entry-art .slot {
+    width: 30px;
+    height: 30px;
+  }
+  .wl-entry-art.lg .slot {
+    width: 40px;
+    height: 40px;
+  }
+  .wl-entry-art.xl .slot {
+    width: 54px;
+    height: 54px;
+  }
+  .wl-entry-meta {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .wl-base-form {
+    padding: 16px;
+    display: grid;
+    gap: 14px;
+  }
+  .wl-version-fieldset {
+    border: 0;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 6px;
+  }
+  .wl-version-fieldset legend {
+    color: var(--muted);
+    font-size: 13px;
+    margin-bottom: 4px;
+  }
+  .wl-version-opt {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: #e6dfd2;
+    cursor: pointer;
+    font-size: 13px;
+  }
+
+  /* Screen 3: Condition Picker (Inline + Modal) */
+  .wl-cond-panel {
+    padding: 18px;
+    display: grid;
+    gap: 14px;
+  }
+  .wl-cond-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .craft-form {
+    display: grid;
+    gap: 12px;
+  }
+  .wl-mode-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .wl-cond-filter-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
     gap: 8px;
   }
-  @media (max-width: 1150px) {
-    .craft-strategies {
+  .wl-cond-selects {
+    display: flex;
+    gap: 6px;
+  }
+  .wl-cond-selects select {
+    width: auto;
+    height: 30px;
+    font-size: 12.5px;
+    padding: 2px 6px;
+  }
+  .wl-strat-pill {
+    background: #141514;
+    border: 1px solid #39342b;
+    color: #d6cfc2;
+    border-radius: 4px;
+    padding: 5px 11px;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .wl-strat-pill.active {
+    background: linear-gradient(145deg, #272116, #1a1712);
+    border-color: #d6aa66;
+    color: #f6dcad;
+  }
+  .craft-options {
+    max-height: 250px;
+    overflow: auto;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    background: #121313;
+    padding: 4px;
+    display: grid;
+    gap: 2px;
+  }
+  .wl-mod-entry {
+    padding: 6px 8px;
+  }
+  .wl-mod-entry-body {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    flex: 1;
+  }
+  .wl-side-badge {
+    border-radius: 3px;
+    padding: 1px 6px;
+    font-size: 11px;
+    font-weight: 600;
+    flex-shrink: 0;
+  }
+  .wl-badge-p {
+    background: rgba(224, 123, 107, 0.16);
+    border: 1px solid rgba(224, 123, 107, 0.45);
+    color: #f3a194;
+  }
+  .wl-badge-s {
+    background: rgba(122, 168, 232, 0.16);
+    border: 1px solid rgba(122, 168, 232, 0.45);
+    color: #9cc2f5;
+  }
+  .wl-tier-panel {
+    padding-top: 12px;
+    border-top: 1px solid #403a30;
+    display: grid;
+    gap: 10px;
+  }
+  .craft-tier-pill {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 5px 10px;
+    background: #141514;
+    border: 1px solid #39342b;
+    border-radius: 4px;
+    color: #e8decb;
+    cursor: pointer;
+    font-size: 13px;
+    line-height: 1.25;
+  }
+  .craft-tier-pill small {
+    font-size: 11px;
+    margin: 0;
+  }
+  .craft-tier-pill.active {
+    border-color: #d6aa66;
+    background: #272116;
+    color: #f6dcad;
+  }
+  .craft-tier-pill.dim {
+    opacity: 0.45;
+  }
+  .craft-roll {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .craft-roll input {
+    width: 110px;
+    flex-shrink: 0;
+  }
+  .wl-cond-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 10px;
+    padding-top: 6px;
+  }
+
+  /* Screen 4: Slide-over Settings Drawer */
+  .wl-drawer-layer {
+    position: fixed;
+    inset: 56px 0 0 0;
+    z-index: 40;
+    display: flex;
+    justify-content: flex-end;
+  }
+  .wl-drawer-backdrop {
+    position: absolute;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.58);
+  }
+  .wl-drawer {
+    position: relative;
+    z-index: 1;
+    width: 100%;
+    max-width: 390px;
+    background: #151514;
+    border-left: 1px solid #524635;
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    overflow-y: auto;
+    box-shadow: -12px 0 36px rgba(0, 0, 0, 0.55);
+  }
+  .wl-drawer-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    border-bottom: 1px solid #39342b;
+    padding-bottom: 12px;
+  }
+  .wl-drawer-section {
+    display: grid;
+    gap: 10px;
+  }
+  .wl-drawer-section + .wl-drawer-section {
+    border-top: 1px solid #39342b;
+    padding-top: 14px;
+  }
+  .wl-drawer-label {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+    color: #a49a87;
+    font-weight: 600;
+  }
+  .wl-drawer-grid2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .wl-chip-wrap {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .wl-excl-pill {
+    padding: 5px 10px;
+    border-radius: 4px;
+    font-size: 12.5px;
+    background: #1d1c19;
+    border: 1px solid #494237;
+    color: #d6cfc2;
+    cursor: pointer;
+  }
+  .wl-excl-pill.excluded {
+    background: #2a1715;
+    border-color: #753a33;
+    color: #f0a89b;
+    text-decoration: line-through;
+  }
+  .wl-excl-pill.add {
+    color: #e4bb7d;
+  }
+  .wl-cap-pill {
+    padding: 4px 9px;
+    border-radius: 4px;
+    font-size: 12px;
+    background: #231e16;
+    border: 1px solid #6b5537;
+    color: #ead7b4;
+    cursor: pointer;
+  }
+  .wl-cap-pill.ghost {
+    background: #141515;
+    border-color: #443d33;
+    color: var(--muted);
+  }
+  .wl-subblock {
+    display: grid;
+    gap: 6px;
+    padding-top: 4px;
+  }
+  .wl-drawer-foot {
+    margin-top: auto;
+    padding-top: 12px;
+    border-top: 1px solid #39342b;
+    display: flex;
+    justify-content: flex-end;
+  }
+
+  /* Screen 5: History Ledger Tab */
+  .wl-history {
+    display: grid;
+    gap: 18px;
+  }
+  .wl-kpi-strip {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    padding: 18px 0;
+  }
+  .wl-kpi-cell {
+    padding: 6px 24px;
+  }
+  .wl-kpi-cell + .wl-kpi-cell {
+    border-left: 1px solid #3f372b;
+  }
+  .wl-kpi-val {
+    font: 28px Georgia, "Times New Roman", serif;
+    color: var(--light);
+    margin-top: 4px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .wl-ledger-panel {
+    overflow: hidden;
+  }
+  .wl-ledger-toolbar {
+    padding: 14px 18px;
+    border-bottom: 1px solid #39342b;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 13px;
+  }
+  .wl-spent-chips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .wl-spent-chip {
+    padding: 3px 9px;
+    border-radius: 4px;
+    background: #141514;
+    border: 1px solid #3c352a;
+    color: #e8d7b7;
+  }
+  .wl-ledger-warn {
+    padding: 8px 18px;
+    color: var(--red);
+    font-size: 12.5px;
+    border-bottom: 1px solid #312d26;
+  }
+  .wl-ledger-empty {
+    padding: 24px 18px;
+    font-size: 14px;
+  }
+  .wl-ledger-head {
+    display: grid;
+    grid-template-columns: 72px 1.5fr 1.2fr 100px 90px;
+    gap: 14px;
+    padding: 10px 18px;
+    background: #141515;
+    border-bottom: 1px solid #37332c;
+    font-size: 12.5px;
+    color: #beb6a6;
+  }
+  .wl-ledger-row-wrap {
+    padding: 13px 18px;
+    border-bottom: 1px solid #312d26;
+    font-size: 13px;
+  }
+  .wl-ledger-row-wrap:hover {
+    background: #1c1b18;
+  }
+  .wl-ledger-row {
+    display: grid;
+    grid-template-columns: 72px 1.5fr 1.2fr 100px 90px;
+    gap: 14px;
+    align-items: center;
+  }
+  .wl-ledger-seq {
+    display: flex;
+    flex-direction: column;
+  }
+  .wl-ledger-action {
+    font-weight: 500;
+    color: #f0e6d5;
+  }
+  .wl-ledger-items {
+    color: #cfc7b8;
+  }
+  .wl-ledger-cost {
+    font-weight: 600;
+  }
+  .wl-ledger-editor {
+    margin-top: 12px;
+    padding: 12px;
+    border-radius: 4px;
+    background: #131413;
+    border: 1px solid #564834;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .wl-ledger-edit-items {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+  }
+  .wl-stepper-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .wl-step-qty {
+    min-width: 20px;
+    text-align: center;
+  }
+
+  dialog {
+    width: min(610px, 94vw);
+    max-height: 92vh;
+  }
+
+  /* Responsive Breakpoints (matching 800x600 smoke check & narrow windows) */
+  @media (max-width: 1050px) {
+    .wl-strat-grid {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
-    .craft-base {
-      grid-template-columns: 1fr 1.35fr 74px 95px 94px;
-      gap: 8px;
-      padding: 12px;
-    }
-    .craft-body {
-      padding: 14px;
-    }
-    .phead {
-      margin: 0 12px;
-    }
-    h2 {
-      font-size: 18px;
+    .wl-wos-grid {
+      grid-template-columns: 1fr;
     }
   }
-  @media (max-width: 930px) {
-    .craft-columns,
-    .craft-limits-grid,
-    .craft-strategies {
-      grid-template-columns: minmax(0, 1fr);
+  @media (max-width: 900px) {
+    .wl-activity {
+      grid-template-columns: 1fr;
+    }
+    .wl-catalog {
+      grid-template-columns: 1fr 1fr;
+    }
+    .wl-category-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .wl-category-grid .wl-category-weapons {
+      grid-column: 1 / -1;
+    }
+    .wl-cats {
+      display: none;
+    }
+    .wl-category-back {
+      display: inline-flex;
+    }
+    .wl-kpi-strip,
+    .wl-hero-kpis {
+      grid-template-columns: 1fr;
+    }
+    .wl-kpi-cell + .wl-kpi-cell,
+    .wl-hero-kpi + .wl-hero-kpi {
+      border-left: 0;
+      border-top: 1px solid #3f372b;
+      padding-left: 24px;
+      padding-top: 12px;
+    }
+    .wl-hero-kpi + .wl-hero-kpi {
+      padding-left: 0;
+    }
+    .wl-ledger-head {
+      display: none;
+    }
+    .wl-ledger-row {
+      grid-template-columns: 1fr;
+      gap: 6px;
+    }
+  }
+  @media (max-width: 620px) {
+    .wl-catalog,
+    .wl-category-grid {
+      grid-template-columns: 1fr;
+    }
+    .wl-affix-row .wl-affix-actions {
+      opacity: 1;
     }
   }
 }

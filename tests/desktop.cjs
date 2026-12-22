@@ -368,18 +368,18 @@ app
         await waitCraft(
           'document.querySelector(".craft dl")?.innerText.includes("70")',
         );
-        await click("Условие");
+        await click("Добавить модификатор");
         await click("Итоговый показатель");
-        await fill("dialog select", "pdps");
-        await fill("dialog input", "70");
-        await press('document.querySelector("dialog form > button").click()');
+        await fill(".wl-cond-panel select", "pdps");
+        await fill('.wl-cond-panel input[type="number"]', "70");
+        await click("Добавить в цель");
         await waitCraft('document.body.innerText.includes("Цель достигнута")');
         // Stage 6-8: Plan on already-met item stops with 0 cost, then pin & test overlay sync!
         await click("Рассчитать маршруты");
         await waitCraft(
           'document.body.innerText.includes("Цель достигнута — можно остановиться")',
         );
-        await click("Закрепить карточку");
+        await click("Закрепить в игре");
         assert.equal(pinnedState, true);
         craftWin.webContents.send("panel", {
           settings,
@@ -422,7 +422,9 @@ app
           `[...document.querySelectorAll("button")].find(b=>b.textContent.includes("Подтвердить")).click()`,
         );
         await waitCraftCard('document.body.innerText.includes("Шагов: 1")');
+        await click("История и расходы");
         await waitCraft('document.body.innerText.includes("Шагов: 1")');
+        await click("План крафта");
         await capture("craft-pinned");
         await click("Открепить карточку");
         assert.equal(pinnedState, false);
@@ -436,16 +438,18 @@ app
         await waitCraft(
           'document.querySelector(".craft dl")?.innerText.includes("70")',
         );
-        await click("Условие");
-        await fill('dialog input[type="search"]', "LocalIncreasedAttackSpeed4");
+        await click("Добавить модификатор");
+        await fill('.wl-cond-panel input[type="search"]', "LocalIncreasedAttackSpeed4");
         await press('document.querySelector(".craft-options button").click()');
         await capture("craft-condition");
-        await press('document.querySelector("dialog form > button").click()');
+        await click("Добавить в цель");
         await waitCraft(
           'document.body.innerText.includes("Есть противоречие")',
         );
         await capture("craft");
-        await fill(".craft-base select", "Boots");
+        await click("Выбрать базу");
+        await click("Обувь");
+        await click("К модификаторам");
         await waitCraft(
           'document.body.innerText.includes("Показатель недоступен")',
         );

@@ -1,8 +1,8 @@
 import { useMemo, useState } from "react";
-import { Check } from "lucide-react";
+import { Check, X } from "lucide-react";
 import { Modal } from "./shared";
 import type { Option, Inspection } from "../craft/builder.mts";
-import type { Condition } from "../craft/objective.mts";
+import type { Condition, Objective } from "../craft/objective.mts";
 
 export const fields: Record<string, string> = {
   dps: "Общий DPS",
@@ -36,7 +36,6 @@ export const fields: Record<string, string> = {
   gemLevel: "Уровень камня",
 };
 
-// Russian -> English keyword expansion for modifier search.
 const RU_SEARCH_ALIASES: Array<[RegExp, string[]]> = [
   [/жизн|хп|hp/, ["life", "maximum life"]],
   [/ман[аыу]/, ["mana"]],
@@ -136,8 +135,8 @@ export function rolls(m: Mod, values?: (number | null)[]) {
 }
 
 function familySignature(o: Option): string {
-  // Collapse tiers of the same normal modifier family into one clean row!
-  if (o.source !== "Обычный" || !o.tier) return "single:" + o.modId + ":" + (o.via ?? "");
+  if (o.source !== "Обычный" || !o.tier)
+    return "single:" + o.modId + ":" + (o.via ?? "");
   const shape = o.label
     .replace(/\(\d+(?:\.\d+)?-\d+(?:\.\d+)?\)/g, "#")
     .replace(/[+-]?\d+(?:\.\d+)?/g, "#");
@@ -146,22 +145,26 @@ function familySignature(o: Option): string {
 
 type OptionFamily = {
   key: string;
-  lead: Option; // highest tier (T1) or single option
-  tiers: Option[]; // sorted T1 -> Tmax
+  lead: Option;
+  tiers: Option[];
 };
 
-export function ConditionDialog({
+function ConditionForm({
   view,
   initial,
+  goal = [],
   close,
   save,
   manual = false,
+  inline = false,
 }: {
   view: Inspection;
   initial?: Condition;
+  goal?: Objective;
   close: () => void;
   save: (value: Condition) => void;
   manual?: boolean;
+  inline?: boolean;
 }) {
   const values = "values" in view.assessment ? view.assessment.values : {};
   const [mode, setMode] = useState<"mod" | "total" | "open_slot">(
@@ -181,7 +184,7 @@ export function ConditionDialog({
   );
   const [query, search] = useState("");
   const [tag, filter] = useState("");
-  const [side, setSide] = useState("");
+  const [side, setSide] = useState<"" | "Префикс" | "Суффикс">("");
   const [sourceFilter, setSourceFilter] = useState("");
   const [selected, select] = useState(
     initial?.kind === "mod"
@@ -191,7 +194,7 @@ export function ConditionDialog({
       : undefined,
   );
   const [better, setBetter] = useState(
-    initial?.kind === "mod" && initial.better,
+    initial?.kind === "mod" ? initial.better : true,
   );
   const [fractured, setFractured] = useState(
     initial?.kind === "mod" && !!initial.fractured,
@@ -212,13 +215,30 @@ export function ConditionDialog({
   const sourceCategories = useMemo(() => {
     const set = new Set<string>();
     for (const o of options) {
-      if (o.source === "Обычный" || o.source === "Десекрация" || o.source === "Коррапт" || o.source === "Bloodmark")
+      if (
+        o.source === "Обычный" ||
+        o.source === "Десекрация" ||
+        o.source === "Коррапт" ||
+        o.source === "Bloodmark"
+      )
         set.add(o.source);
       else if (o.source.startsWith("Влияние")) set.add("Влияние");
       else set.add("Эссенции / Сплавы");
     }
     return [...set];
   }, [options]);
+
+  const goalModIds = useMemo(
+    () =>
+      new Set(
+        goal.flatMap((g) =>
+          g.choices
+            .filter((c): c is Extract<Condition, { kind: "mod" }> => c.kind === "mod")
+            .map((c) => c.modId),
+        ),
+      ),
+    [goal],
+  );
 
   const families = useMemo<OptionFamily[]>(() => {
     const terms = expandQueryTerms(query);
@@ -230,7 +250,9 @@ export function ConditionDialog({
           return false;
         else if (
           sourceFilter === "Эссенции / Сплавы" &&
-          (["Обычный", "Десекрация", "Коррапт", "Bloodmark"].includes(o.source) ||
+          (["Обычный", "Десекрация", "Коррапт", "Bloodmark"].includes(
+            o.source,
+          ) ||
             o.source.startsWith("Влияние"))
         )
           return false;
@@ -284,144 +306,146 @@ export function ConditionDialog({
   }
 
   return (
-    <Modal
-      title={
-        manual
-          ? "Свойство предмета"
-          : initial
-            ? "Изменить условие"
-            : "Новое условие"
-      }
-      close={close}
+    <form
+      className="craft-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (mode === "total" && Object.hasOwn(values, field))
+          save({ kind: "total", field, min: Number(min) });
+        else if (mode === "open_slot")
+          save({ kind: "open_slot", side: slotSide, min: slotMin });
+        else if (mode === "mod" && selected && !(manual && selected.manualIssue))
+          save({
+            kind: "mod",
+            modId: selected.modId,
+            via: selected.via,
+            better,
+            minimum: limits,
+            ...(fractured && !manual ? { fractured: true } : {}),
+          });
+      }}
     >
-      <form
-        className="craft-form"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (mode === "total" && Object.hasOwn(values, field))
-            save({ kind: "total", field, min: Number(min) });
-          else if (mode === "open_slot")
-            save({ kind: "open_slot", side: slotSide, min: slotMin });
-          else if (mode === "mod" && selected && !(manual && selected.manualIssue))
-            save({
-              kind: "mod",
-              modId: selected.modId,
-              via: selected.via,
-              better,
-              minimum: limits,
-              ...(fractured && !manual ? { fractured: true } : {}),
-            });
-        }}
-      >
-        {!manual && (
-          <div className="row">
-            <button
-              type="button"
-              className={"btn grow" + (mode === "mod" ? " main" : "")}
-              onClick={() => setMode("mod")}
+      {!manual && (
+        <div className="wl-mode-tabs">
+          <button
+            type="button"
+            className={"wl-strat-pill" + (mode === "mod" ? " active" : "")}
+            onClick={() => setMode("mod")}
+          >
+            Модификатор
+          </button>
+          <button
+            type="button"
+            className={"wl-strat-pill" + (mode === "total" ? " active" : "")}
+            onClick={() => setMode("total")}
+          >
+            Итоговый показатель
+          </button>
+          <button
+            type="button"
+            className={
+              "wl-strat-pill" + (mode === "open_slot" ? " active" : "")
+            }
+            onClick={() => setMode("open_slot")}
+          >
+            Свободный слот
+          </button>
+        </div>
+      )}
+
+      {mode === "open_slot" ? (
+        <div className="wl-drawer-grid2">
+          <label>
+            Сторона слота
+            <select
+              value={slotSide}
+              onChange={(e) =>
+                setSlotSide(e.target.value as "prefix" | "suffix")
+              }
             >
-              Модификатор
-            </button>
-            <button
-              type="button"
-              className={"btn grow" + (mode === "total" ? " main" : "")}
-              onClick={() => setMode("total")}
-            >
-              Итоговый показатель
-            </button>
-            <button
-              type="button"
-              className={"btn grow" + (mode === "open_slot" ? " main" : "")}
-              onClick={() => setMode("open_slot")}
-            >
-              Свободный слот
-            </button>
-          </div>
-        )}
-        {mode === "open_slot" ? (
-          <>
+              <option value="prefix">Префикс</option>
+              <option value="suffix">Суффикс</option>
+            </select>
+          </label>
+          <label>
+            Минимум свободных мест
+            <input
+              type="number"
+              min={1}
+              max={6}
+              value={slotMin}
+              onChange={(e) =>
+                setSlotMin(
+                  Math.max(1, Math.min(6, Number(e.target.value) || 1)),
+                )
+              }
+            />
+          </label>
+        </div>
+      ) : mode === "total" ? (
+        Object.keys(values).length ? (
+          <div className="wl-drawer-grid2">
             <label>
-              Сторона слота
-              <select
-                value={slotSide}
-                onChange={(e) =>
-                  setSlotSide(e.target.value as "prefix" | "suffix")
-                }
-              >
-                <option value="prefix">Префикс</option>
-                <option value="suffix">Суффикс</option>
+              Показатель
+              <select value={field} onChange={(e) => setField(e.target.value)}>
+                {!Object.hasOwn(values, field) && (
+                  <option disabled value={field}>
+                    Выберите показатель
+                  </option>
+                )}
+                {Object.keys(values).map((k) => (
+                  <option key={k} value={k}>
+                    {fields[k] ?? k} · сейчас {values[k]}
+                  </option>
+                ))}
               </select>
             </label>
             <label>
-              Минимум свободных мест
+              Не менее
               <input
+                required
                 type="number"
-                min={1}
-                max={6}
-                value={slotMin}
-                onChange={(e) =>
-                  setSlotMin(Math.max(1, Math.min(6, Number(e.target.value) || 1)))
-                }
+                step="any"
+                value={min}
+                onChange={(e) => setMin(e.target.value)}
               />
             </label>
-          </>
-        ) : mode === "total" ? (
-          Object.keys(values).length ? (
-            <>
-              <label>
-                Показатель
-                <select
-                  value={field}
-                  onChange={(e) => setField(e.target.value)}
-                >
-                  {!Object.hasOwn(values, field) && (
-                    <option disabled value={field}>
-                      Выберите показатель
-                    </option>
-                  )}
-                  {Object.keys(values).map((k) => (
-                    <option key={k} value={k}>
-                      {fields[k] ?? k} · сейчас {values[k]}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Не менее
-                <input
-                  required
-                  type="number"
-                  step="any"
-                  value={min}
-                  onChange={(e) => setMin(e.target.value)}
-                />
-              </label>
-            </>
-          ) : (
-            <p>
-              Для этой вещи нет рассчитанных показателей. Проверьте исходные
-              данные.
-            </p>
-          )
+          </div>
         ) : (
-          <>
-            <div className="craft-filters craft-filters-4">
-              <input
-                type="search"
-                aria-label="Поиск модификатора"
-                placeholder="Поиск (напр. жизнь, огонь, Attack Speed)"
-                value={query}
-                onChange={(e) => search(e.target.value)}
-              />
-              <select
-                aria-label="Сторона"
-                value={side}
-                onChange={(e) => setSide(e.target.value)}
-              >
-                <option value="">Обе стороны</option>
-                <option>Префикс</option>
-                <option>Суффикс</option>
-              </select>
+          <p className="muted">
+            Для этой вещи нет рассчитанных показателей. Проверьте исходные
+            данные.
+          </p>
+        )
+      ) : (
+        <>
+          <input
+            type="search"
+            aria-label="Поиск модификатора"
+            placeholder="Поиск на русском или английском (напр. жизнь, огонь, Attack Speed)"
+            value={query}
+            onChange={(e) => search(e.target.value)}
+          />
+          <div className="wl-cond-filter-bar">
+            <div className="wl-chip-wrap">
+              {(
+                [
+                  ["", "Все"],
+                  ["Префикс", "Префиксы"],
+                  ["Суффикс", "Суффиксы"],
+                ] as const
+              ).map(([key, label]) => (
+                <button
+                  key={label}
+                  type="button"
+                  className={"wl-strat-pill" + (side === key ? " active" : "")}
+                  onClick={() => setSide(key)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div className="wl-cond-selects">
               <select
                 aria-label="Источник"
                 value={sourceFilter}
@@ -443,32 +467,49 @@ export function ConditionDialog({
                 ))}
               </select>
             </div>
-            <div className="craft-options">
-              {!families.length && (
-                <p className="muted">Нет совпадений. Измените фильтры.</p>
-              )}
-              {families.map((fam) => {
-                const isSelectedFam =
-                  selected && familySignature(selected) === fam.key;
-                const lead = fam.lead;
-                return (
-                  <button
-                    type="button"
-                    className="plain"
-                    key={fam.key}
-                    aria-pressed={!!isSelectedFam}
-                    onClick={() => choose(lead)}
-                  >
+          </div>
+
+          <div className="craft-options wl-scroll">
+            {!families.length && (
+              <p className="muted" style={{ padding: 12 }}>
+                Нет совпадений. Измените запрос или фильтр.
+              </p>
+            )}
+            {families.map((fam) => {
+              const isSelectedFam =
+                selected && familySignature(selected) === fam.key;
+              const lead = fam.lead;
+              const inGoal = fam.tiers.some((t) => goalModIds.has(t.modId));
+              const isPrefix = lead.side === "Префикс";
+              const isSuffix = lead.side === "Суффикс";
+              return (
+                <button
+                  type="button"
+                  className="wl-entry wl-mod-entry"
+                  key={fam.key}
+                  aria-pressed={!!isSelectedFam}
+                  onClick={() => choose(lead)}
+                >
+                  {(isPrefix || isSuffix) && (
+                    <span
+                      title={lead.side}
+                      className={
+                        "wl-side-badge " +
+                        (isPrefix ? "wl-badge-p" : "wl-badge-s")
+                      }
+                    >
+                      {isPrefix ? "П" : "С"}
+                    </span>
+                  )}
+                  <span className="wl-mod-entry-body">
                     <span>{lead.label}</span>
-                    <small>
-                      {lead.side}
+                    <small className="muted">
                       {fam.tiers.length > 1
-                        ? ` · T1–T${fam.tiers[fam.tiers.length - 1].tier} (${fam.tiers.length} тиров)`
+                        ? `T1–T${fam.tiers[fam.tiers.length - 1].tier} (${fam.tiers.length} тиров)`
                         : lead.tier
-                          ? ` · T${lead.tier}`
+                          ? `T${lead.tier}`
                           : ""}
-                      {" · "}
-                      {lead.source}
+                      {lead.source !== "Обычный" ? ` · ${lead.source}` : ""}
                       {lead.level > 0 && fam.tiers.length === 1
                         ? " · iLvl " + lead.level
                         : ""}
@@ -476,117 +517,127 @@ export function ConditionDialog({
                     {fam.tiers.length === 1 && issue(lead) && (
                       <small className="neg">{issue(lead)}</small>
                     )}
-                  </button>
-                );
-              })}
-            </div>
-            {selected && (
-              <>
-                <div className="gold">
-                  {selected.label}
-                  <small>
-                    {description(selected)}
-                    {selected.level > 0 ? " · iLvl " + selected.level : ""}
-                  </small>
-                </div>
-                {selectedFamily && (
-                  <div className="craft-tier-picker">
-                    <small>Выберите тир ({manual ? "точный" : "минимальный"}):</small>
-                    <div className="row wrap">
-                      {selectedFamily.map((t) => {
-                        const blockedTier = !!issue(t);
-                        return (
-                          <button
-                            type="button"
-                            key={t.modId}
-                            className={
-                              "craft-tier-pill" +
-                              (t.modId === selected.modId ? " active" : "") +
-                              (blockedTier ? " dim" : "")
-                            }
-                            title={`${t.label} (iLvl ${t.level})${blockedTier ? " — " + issue(t) : ""}`}
-                            onClick={() => {
-                              select(t);
-                              setLimits(
-                                t.stats.map((s) =>
-                                  manual && s.min === s.max ? s.min : null,
-                                ),
-                              );
-                            }}
-                          >
-                            T{t.tier}
-                            <small>ур.{t.level}</small>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-                {selected.tier && !manual && (
-                  <label className="row">
-                    <input
-                      type="checkbox"
-                      checked={better}
-                      onChange={(e) => setBetter(e.target.checked)}
-                    />
-                    T{selected.tier} или лучше
-                  </label>
-                )}
-                {!manual && (
-                  <label className="row">
-                    <input
-                      type="checkbox"
-                      checked={fractured}
-                      onChange={(e) => setFractured(e.target.checked)}
-                    />
-                    Должно быть закреплено (Fractured)
-                  </label>
-                )}
-                {selected.stats.map(
-                  (s, i) =>
-                    s.min !== s.max && (
-                      <label className="craft-roll" key={s.id + i}>
-                        <span>
-                          {selected.stats.length > 1
-                            ? humanStatLabel(s.id)
-                            : manual
-                              ? "Значение"
-                              : "Минимум"}{" "}
-                          <small>
-                            {s.min / s.scale}…{s.max / s.scale}
-                          </small>
-                        </span>
-                        <input
-                          type="number"
-                          required={manual}
-                          min={s.min / s.scale}
-                          max={s.max / s.scale}
-                          step={1 / s.scale}
-                          placeholder="Любое"
-                          value={limits[i] == null ? "" : limits[i]! / s.scale}
-                          onChange={(e) =>
-                            setLimits(
-                              limits.map((n, j) =>
-                                j === i
-                                  ? e.target.value === ""
-                                    ? null
-                                    : Math.round(
-                                        e.target.valueAsNumber * s.scale,
-                                      )
-                                  : n,
-                              ),
-                            )
+                  </span>
+                  {inGoal && <span className="pos small">В цели</span>}
+                </button>
+              );
+            })}
+          </div>
+
+          {selected && (
+            <div className="wl-tier-panel">
+              <div className="gold">
+                <strong>{selected.label}</strong>
+                <small className="muted">
+                  {description(selected)}
+                  {selected.level > 0 ? " · iLvl " + selected.level : ""}
+                </small>
+              </div>
+              {selectedFamily && (
+                <div className="craft-tier-picker">
+                  <div className="row wrap">
+                    {selectedFamily.map((t) => {
+                      const blockedTier = !!issue(t);
+                      return (
+                        <button
+                          type="button"
+                          key={t.modId}
+                          className={
+                            "craft-tier-pill" +
+                            (t.modId === selected.modId ? " active" : "") +
+                            (blockedTier ? " dim" : "")
                           }
-                        />
-                      </label>
-                    ),
-                )}
-                {issue(selected) && <p role="alert">{issue(selected)}</p>}
-              </>
-            )}
-          </>
+                          title={`${t.label} (iLvl ${t.level})${blockedTier ? " — " + issue(t) : ""}`}
+                          onClick={() => {
+                            select(t);
+                            setLimits(
+                              t.stats.map((s) =>
+                                manual && s.min === s.max ? s.min : null,
+                              ),
+                            );
+                          }}
+                        >
+                          <span>T{t.tier}</span>
+                          <small>iLvl {t.level}</small>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+              {selected.tier && !manual && (
+                <label className="wl-check">
+                  <input
+                    type="checkbox"
+                    checked={better}
+                    onChange={(e) => setBetter(e.target.checked)}
+                  />
+                  <span>T{selected.tier} или лучше</span>
+                </label>
+              )}
+              {!manual && (
+                <label className="wl-check">
+                  <input
+                    type="checkbox"
+                    checked={fractured}
+                    onChange={(e) => setFractured(e.target.checked)}
+                  />
+                  <span>Должно быть закреплено (Fractured)</span>
+                </label>
+              )}
+              {selected.stats.map(
+                (s, i) =>
+                  s.min !== s.max && (
+                    <label className="craft-roll" key={s.id + i}>
+                      <span>
+                        {selected.stats.length > 1
+                          ? humanStatLabel(s.id)
+                          : manual
+                            ? "Значение"
+                            : "Минимум"}{" "}
+                        <small>
+                          {s.min / s.scale}…{s.max / s.scale}
+                        </small>
+                      </span>
+                      <input
+                        type="number"
+                        required={manual}
+                        min={s.min / s.scale}
+                        max={s.max / s.scale}
+                        step={1 / s.scale}
+                        placeholder="Любое"
+                        value={limits[i] == null ? "" : limits[i]! / s.scale}
+                        onChange={(e) =>
+                          setLimits(
+                            limits.map((n, j) =>
+                              j === i
+                                ? e.target.value === ""
+                                  ? null
+                                  : Math.round(
+                                      e.target.valueAsNumber * s.scale,
+                                    )
+                                : n,
+                            ),
+                          )
+                        }
+                      />
+                    </label>
+                  ),
+              )}
+              {issue(selected) && <p role="alert">{issue(selected)}</p>}
+            </div>
+          )}
+        </>
+      )}
+
+      <div className="wl-cond-actions">
+        {inline && (
+          <button type="button" className="btn" onClick={close}>
+            К плану
+          </button>
         )}
         <button
+          type="submit"
           className="btn main"
           disabled={
             mode === "total"
@@ -596,10 +647,92 @@ export function ConditionDialog({
                 : !selected || (manual && !!selected.manualIssue)
           }
         >
-          <Check size={17} />
-          {initial ? "Сохранить" : "Добавить"}
+          <Check size={16} />
+          {initial
+            ? "Сохранить изменения"
+            : manual
+              ? "Добавить свойство"
+              : "Добавить в цель"}
         </button>
-      </form>
+      </div>
+    </form>
+  );
+}
+
+export function ConditionPanel({
+  view,
+  initial,
+  goal,
+  close,
+  save,
+}: {
+  view: Inspection;
+  initial?: Condition;
+  goal: Objective;
+  close: () => void;
+  save: (value: Condition) => void;
+}) {
+  return (
+    <section className="panel wl-cond-panel">
+      <div className="wl-cond-head">
+        <h3 className="wl-serif-h3">
+          {initial ? "Изменить модификатор" : "Выбор модификатора"}
+        </h3>
+        <button
+          type="button"
+          className="btn flat wl-icon-btn"
+          aria-label="Закрыть"
+          onClick={close}
+        >
+          <X size={16} />
+        </button>
+      </div>
+      <ConditionForm
+        view={view}
+        initial={initial}
+        goal={goal}
+        close={close}
+        save={save}
+        inline
+      />
+    </section>
+  );
+}
+
+export function ConditionDialog({
+  view,
+  initial,
+  goal,
+  close,
+  save,
+  manual = false,
+}: {
+  view: Inspection;
+  initial?: Condition;
+  goal?: Objective;
+  close: () => void;
+  save: (value: Condition) => void;
+  manual?: boolean;
+}) {
+  return (
+    <Modal
+      title={
+        manual
+          ? "Свойство предмета"
+          : initial
+            ? "Изменить условие"
+            : "Выбор модификатора"
+      }
+      close={close}
+    >
+      <ConditionForm
+        view={view}
+        initial={initial}
+        goal={goal}
+        close={close}
+        save={save}
+        manual={manual}
+      />
     </Modal>
   );
 }
