@@ -18,10 +18,12 @@ type command struct {
 	ID, ScanID                                          int
 	Op, Item, Scan, Inventory, Craft, Mode              string
 	League, Key, Text, SessionID, OperationID           string
+	BuildID, Name                                       string
 	Bounds                                              *bounds
 	Session                                             *market.CraftSessionRecord
 	Commit                                              *market.CraftCommitRequest
 	Confirmed                                           []market.CraftExpense
+	Build                                               *market.BuildRecord
 }
 
 var out = json.NewEncoder(os.Stdout)
@@ -178,6 +180,74 @@ func main() {
 				}
 				res, err := store.UndoLastCraftStep(c.SessionID)
 				emit("response", c.ID, res, err)
+			case "build_list":
+				if dbErr != nil {
+					emit("response", c.ID, nil, dbErr)
+					continue
+				}
+				list, err := store.ListBuilds()
+				emit("response", c.ID, list, err)
+			case "build_load":
+				if dbErr != nil {
+					emit("response", c.ID, nil, dbErr)
+					continue
+				}
+				rec, err := store.LoadBuild(c.BuildID)
+				emit("response", c.ID, rec, err)
+			case "build_create":
+				if dbErr != nil || c.Build == nil {
+					err := dbErr
+					if err == nil {
+						err = fmt.Errorf("нет данных билда")
+					}
+					emit("response", c.ID, nil, err)
+					continue
+				}
+				rec, err := store.CreateBuild(*c.Build)
+				emit("response", c.ID, rec, err)
+			case "build_save_draft":
+				if dbErr != nil || c.Build == nil {
+					err := dbErr
+					if err == nil {
+						err = fmt.Errorf("нет данных черновика")
+					}
+					emit("response", c.ID, nil, err)
+					continue
+				}
+				err := store.SaveBuildDraft(*c.Build)
+				emit("response", c.ID, nil, err)
+			case "build_commit":
+				if dbErr != nil || c.Build == nil {
+					err := dbErr
+					if err == nil {
+						err = fmt.Errorf("нет данных билда")
+					}
+					emit("response", c.ID, nil, err)
+					continue
+				}
+				rec, err := store.CommitBuild(*c.Build)
+				emit("response", c.ID, rec, err)
+			case "build_discard_draft":
+				if dbErr != nil {
+					emit("response", c.ID, nil, dbErr)
+					continue
+				}
+				rec, err := store.DiscardBuildDraft(c.BuildID)
+				emit("response", c.ID, rec, err)
+			case "build_rename":
+				if dbErr != nil {
+					emit("response", c.ID, nil, dbErr)
+					continue
+				}
+				err := store.RenameBuild(c.BuildID, c.Name)
+				emit("response", c.ID, nil, err)
+			case "build_delete":
+				if dbErr != nil {
+					emit("response", c.ID, nil, dbErr)
+					continue
+				}
+				err := store.DeleteBuild(c.BuildID)
+				emit("response", c.ID, nil, err)
 			default:
 				emit("response", c.ID, nil, fmt.Errorf("неизвестный запрос"))
 			}

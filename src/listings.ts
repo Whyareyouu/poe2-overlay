@@ -360,6 +360,7 @@ export function compare(
           : undefined,
       indexed: entry.listing.indexed,
       name: [entry.item.name, entry.item.typeLine].filter(Boolean).join(" "),
+      rawListing: entry,
     });
   }
   if (closest && targets.length) {

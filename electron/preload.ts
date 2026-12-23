@@ -15,6 +15,22 @@ const api: Bridge = {
       ipcRenderer.off("craft-session-update", handler);
     };
   },
+  build: (action) => ipcRenderer.invoke("build-action", action),
+  sendToBuild: (req) => {
+    ipcRenderer.send("send-to-build", req);
+  },
+  onBuildTryOn(fn) {
+    const handler = (
+      _: Electron.IpcRendererEvent,
+      req: import("../src/build/schema.mts").TryOnRequest,
+    ) => {
+      fn(req);
+    };
+    ipcRenderer.on("build-try-on", handler);
+    return () => {
+      ipcRenderer.off("build-try-on", handler);
+    };
+  },
   openCraftDashboard: () => {
     ipcRenderer.send("open-craft-dashboard");
   },

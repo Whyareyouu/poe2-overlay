@@ -75,6 +75,10 @@ func Open(file string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	if err = store.migrateBuild(); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return store, nil
 }
 func (s *Store) Close() { s.db.Close() }

@@ -40,6 +40,7 @@ export type Hit = {
 export type Panel = {
   openSettings?: boolean;
   openCraft?: boolean;
+  openBuild?: boolean;
   hasKey?: boolean;
   hits?: Hit[];
   occluded?: number;
@@ -113,12 +114,43 @@ export type CraftSessionAction =
   | { kind: "delete-session"; sessionId: string }
   | { kind: "reset"; keepGoal?: boolean; keepHistory?: boolean };
 
+export type BuildAction =
+  | { kind: "list" }
+  | { kind: "load"; buildId: string }
+  | { kind: "create"; build: import("./build/schema.mts").BuildDocument }
+  | { kind: "save-draft"; build: import("./build/schema.mts").BuildDocument }
+  | { kind: "commit"; build: import("./build/schema.mts").BuildDocument }
+  | { kind: "discard-draft"; buildId: string }
+  | { kind: "rename"; buildId: string; name: string }
+  | { kind: "delete"; buildId: string }
+  | {
+      kind: "calculate";
+      build: import("./build/schema.mts").BuildDocument;
+      previousValid?: import("./build/schema.mts").CalcResult;
+    }
+  | { kind: "import-pob-code"; code: string; name?: string }
+  | { kind: "import-pob-xml"; xml: string; name?: string }
+  | { kind: "export-pob-code"; build: import("./build/schema.mts").BuildDocument }
+  | { kind: "export-pob-xml-file"; build: import("./build/schema.mts").BuildDocument }
+  | { kind: "export-wl-file"; build: import("./build/schema.mts").BuildDocument }
+  | { kind: "import-file-dialog" }
+  | { kind: "migrate-patch"; build: import("./build/schema.mts").BuildDocument }
+  | { kind: "engine-status" }
+  | { kind: "engine-check-update" }
+  | { kind: "engine-install-update" }
+  | { kind: "engine-rollback" };
+
 export type Bridge = {
   craft: (
     request: import("./craft/builder.mts").CraftRequest,
   ) => Promise<import("./craft/builder.mts").CraftResponse>;
   craftSession: (action: CraftSessionAction) => Promise<CraftSessionSnapshot>;
   onCraftSession: (fn: (snapshot: CraftSessionSnapshot) => void) => () => void;
+  build: <T = any>(action: BuildAction) => Promise<T>;
+  sendToBuild: (req: import("./build/schema.mts").TryOnRequest) => void;
+  onBuildTryOn: (
+    fn: (req: import("./build/schema.mts").TryOnRequest) => void,
+  ) => () => void;
   openCraftDashboard: () => void;
   sendToCraft: (text: string) => void;
   resizeCraftOverlay: (height: number) => void;

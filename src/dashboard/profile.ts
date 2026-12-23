@@ -5,6 +5,16 @@ export type Gear = {
   mods: string[];
   icon?: string;
 };
+export type RawAccountBuildData = {
+  equipmentPresent: boolean;
+  equipment: Record<string, unknown>[];
+  passivesPresent: boolean;
+  passiveHashes: number[];
+  jewelsPresent: boolean;
+  jewels: Record<string, unknown>[];
+  skillsPresent: boolean;
+  skills: Record<string, unknown>[];
+};
 export type Hero = {
   name: string;
   class: string;
@@ -14,6 +24,7 @@ export type Hero = {
   experience?: number;
   gear: Gear[];
   stats: Record<string, number>;
+  rawBuildData?: RawAccountBuildData;
 };
 export type Account = {
   configured: boolean;
@@ -74,6 +85,48 @@ export function parseHero(raw: unknown): Hero {
   const stats: Record<string, number> = {};
   for (const [k, v] of Object.entries(record(c.stats)))
     if (typeof v === "number" && Number.isFinite(v)) stats[k] = v;
+
+  const equipmentPresent = Array.isArray(c.equipment);
+  const rawEquipment = equipmentPresent
+    ? (c.equipment as unknown[]).slice(0, 40).map(record)
+    : [];
+
+  const passivesObj = record(c.passives);
+  const passivesPresent = Array.isArray(passivesObj.hashes);
+  const passiveHashes = passivesPresent
+    ? (passivesObj.hashes as unknown[]).filter(
+        (x): x is number => typeof x === "number" && Number.isInteger(x),
+      )
+    : [];
+
+  const jewelsPresent =
+    Array.isArray(c.jewels) ||
+    Array.isArray(passivesObj.jewels) ||
+    (passivesObj.jewel_data !== undefined &&
+      typeof passivesObj.jewel_data === "object" &&
+      passivesObj.jewel_data !== null);
+  const rawJewels: Record<string, unknown>[] = Array.isArray(c.jewels)
+    ? (c.jewels as unknown[]).map(record)
+    : Array.isArray(passivesObj.jewels)
+      ? (passivesObj.jewels as unknown[]).map(record)
+      : [];
+
+  const socketedGems: Record<string, unknown>[] = [];
+  for (const eq of rawEquipment) {
+    if (Array.isArray(eq.socketedItems)) {
+      for (const s of eq.socketedItems) socketedGems.push(record(s));
+    }
+  }
+  const skillsPresent =
+    Array.isArray(c.skills) ||
+    Array.isArray(c.gems) ||
+    socketedGems.length > 0;
+  const rawSkills: Record<string, unknown>[] = Array.isArray(c.skills)
+    ? (c.skills as unknown[]).map(record)
+    : Array.isArray(c.gems)
+      ? (c.gems as unknown[]).map(record)
+      : socketedGems;
+
   return {
     name: c.name.trim(),
     class: c.class.trim(),
@@ -85,6 +138,16 @@ export function parseHero(raw: unknown): Hero {
     experience: typeof c.experience === "number" ? c.experience : undefined,
     gear,
     stats,
+    rawBuildData: {
+      equipmentPresent,
+      equipment: rawEquipment,
+      passivesPresent,
+      passiveHashes,
+      jewelsPresent,
+      jewels: rawJewels,
+      skillsPresent,
+      skills: rawSkills,
+    },
   };
 }
 export const examples: Hero[] = [

@@ -1,4 +1,5 @@
 import { PoeAccount } from "./account";
+import { registerBuild } from "./build";
 import { registerCraft } from "./craft";
 import type { Book } from "../src/price";
 import { example, validate } from "./config";
@@ -215,13 +216,18 @@ function hide() {
   restoreCraftAfterScan();
   syncWatch();
 }
-function showDashboard(openSettings = false, openCraft = false) {
+function showDashboard(
+  openSettings = false,
+  openCraft = false,
+  openBuild = false,
+) {
   panel(preferences, {
     mode: "settings",
     text: "",
     settings,
     openSettings,
     openCraft,
+    openBuild,
   });
   if (preferences.isMinimized()) preferences.restore();
   preferences.show();
@@ -455,7 +461,11 @@ function launch() {
     if (craftPinned && !craftHiddenForScan && !craftHiddenForFocus) {
       showCraftOverlay();
     }
-    void refresh();
+    registerBuild(preferences, {
+    goCall: (op, args) => go.call(op, args),
+    showBuildDashboard: () => showDashboard(false, false, true),
+  });
+  void refresh();
   });
   ipcMain.on("demo", (e) => {
     if (e.sender !== preferences.webContents) return;
@@ -732,6 +742,10 @@ function launch() {
         hideCraftOverlay();
       }
     },
+  });
+  registerBuild(preferences, {
+    goCall: (op, args) => go.call(op, args),
+    showBuildDashboard: () => showDashboard(false, false, true),
   });
   void refresh();
   setInterval(refresh, 15 * 60 * 1000);

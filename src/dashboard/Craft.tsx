@@ -34,6 +34,10 @@ import type { ItemState } from "../craft/rules.mts";
 import { THEME_LABELS, type BuildTheme } from "../craft/value.mts";
 import type { InlineAnswer } from "../craft/change.mts";
 import type { CraftSessionSnapshot } from "../model";
+import {
+  craftConditionsToPendingRanges,
+  craftItemToTryOn,
+} from "../build/importers.mts";
 import "./craft.css";
 
 type Catalog = Extract<CraftResponse, { kind: "catalog" }>;
@@ -970,6 +974,26 @@ function Builder({ catalog }: { catalog: Catalog }) {
                     }}
                   >
                     <Pencil size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn flat wl-icon-btn small"
+                    title="Примерить в Build Helper"
+                    onClick={() => {
+                      const ranges = craftConditionsToPendingRanges(
+                        goal.flatMap((g) => g.choices),
+                      );
+                      window.lens?.sendToBuild?.(
+                        craftItemToTryOn(
+                          item,
+                          base?.name ?? item.baseId,
+                          base?.name,
+                          ranges.length ? ranges : undefined,
+                        ),
+                      );
+                    }}
+                  >
+                    В Build Helper
                   </button>
                   <button
                     type="button"

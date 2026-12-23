@@ -7,23 +7,23 @@ import {
   Hammer,
   Waypoints,
   Settings as Cog,
-  LockKeyhole,
   Crown,
   ChevronDown,
-  ArrowLeft,
   RefreshCw,
   FileUp,
   PanelLeftClose,
   PanelLeftOpen,
 } from "lucide-react";
 import type { Panel } from "../model";
+import type { TryOnRequest } from "../build/schema.mts";
 import { age } from "../price";
 import { Settings } from "../Settings";
 import { Character } from "./Character";
 import { Trades } from "./Trades";
 import { Campaign } from "./Campaign";
 import { Craft } from "./Craft";
-import { Corners, Heading, Modal, useStored } from "./shared";
+import { BuildHelper } from "./BuildHelper";
+import { Modal, useStored } from "./shared";
 import { examples, parseHero, type Account, type Hero } from "./profile";
 import "./dashboard.css";
 
@@ -38,8 +38,15 @@ const pages = {
 type Page = keyof typeof pages;
 export function Dashboard({ p }: { p: Panel }) {
   const [page, go] = useState<Page>(
-    p.openCraft ? "craft" : p.openSettings ? "settings" : "character",
+    p.openBuild
+      ? "build"
+      : p.openCraft
+        ? "craft"
+        : p.openSettings
+          ? "settings"
+          : "character",
   );
+  const [pendingTryOn, setPendingTryOn] = useState<TryOnRequest | null>(null);
   const [settingsTab, tab] = useState(0);
   const [account, setAccount] = useState<Account>({
     linked: false,
@@ -67,9 +74,16 @@ export function Dashboard({ p }: { p: Panel }) {
     close();
   };
   useEffect(() => {
-    if (p.openCraft) navigate("craft");
+    if (p.openBuild) navigate("build");
+    else if (p.openCraft) navigate("craft");
     else if (p.openSettings) navigate("settings");
   }, [p]);
+  useEffect(() => {
+    return window.lens?.onBuildTryOn?.((req) => {
+      setPendingTryOn(req);
+      navigate("build");
+    });
+  }, []);
   useEffect(() => {
     main.current?.scrollTo(0, 0);
   }, [page]);
@@ -124,29 +138,23 @@ export function Dashboard({ p }: { p: Panel }) {
     }
   }
   function nav(key: Page) {
-    const [text, Icon] = pages[key],
-      locked = key === "build";
+    const [text, Icon] = pages[key];
     return (
       <button
         aria-current={page === key ? "page" : undefined}
         title={text}
         aria-label={text}
         data-page={key}
-        className={
-          "nav plain" + (page === key ? " active" : "") + (locked ? " dim" : "")
-        }
+        className={"nav plain" + (page === key ? " active" : "")}
         onClick={() => navigate(key)}
       >
         <Icon size={18} />
         <span className="nav-text">{text}</span>
-        {locked && page !== key && (
-          <LockKeyhole className="right nav-lock" size={13} />
-        )}
       </button>
     );
   }
   const { book } = p;
-  const [title, Icon] = pages[page];
+  const [title] = pages[page];
   const linked = account.linked;
   const accountButton = (
     <button className="btn main" disabled={busy} onClick={() => open("link")}>
@@ -241,21 +249,11 @@ export function Dashboard({ p }: { p: Panel }) {
         )}
         {page === "craft" && <Craft />}
         {page === "build" && (
-          <>
-            <Heading title="Помощники" />
-            <section className="empty panel">
-              <Corners />
-              <div className="medallion">
-                <Icon size={46} />
-              </div>
-              <div className="label">В разработке</div>
-              <h1>{title}</h1>
-              <p>Здесь появится помощник по сборке персонажа.</p>
-              <button className="btn" onClick={() => navigate("character")}>
-                <ArrowLeft size={17} />К персонажу
-              </button>
-            </section>
-          </>
+          <BuildHelper
+            hero={hero}
+            pendingTryOn={pendingTryOn}
+            onClearTryOn={() => setPendingTryOn(null)}
+          />
         )}
         <div hidden={page !== "settings"}>
           <Settings

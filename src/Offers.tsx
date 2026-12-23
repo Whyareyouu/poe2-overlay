@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ChevronRight } from "lucide-react";
 import type { Comparison } from "./listings";
+import { tradeListingToTryOn } from "./build/importers.mts";
 import { Tiers } from "./Tiers";
 import { Price } from "./Currency";
 import s from "./card.module.css";
@@ -67,6 +68,7 @@ export function Offers({
             matched,
             excluded,
             stale,
+            rawListing,
           },
           i,
         ) => {
@@ -113,7 +115,23 @@ export function Offers({
               </button>
               {open === i && (
                 <div className={s.mods}>
-                  <strong>{name}</strong>
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                    <strong>{name}</strong>
+                    {rawListing && window.lens?.sendToBuild && (
+                      <button
+                        type="button"
+                        className="btn"
+                        style={{ padding: "2px 8px", fontSize: 11.5 }}
+                        onClick={() =>
+                          window.lens.sendToBuild(
+                            tradeListingToTryOn(rawListing),
+                          )
+                        }
+                      >
+                        Примерить в Build Helper
+                      </button>
+                    )}
+                  </div>
                   {excluded && (
                     <div className={s.excluded}>Вне расчёта · {excluded}</div>
                   )}
