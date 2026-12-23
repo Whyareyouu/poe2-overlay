@@ -236,7 +236,12 @@ export function registerCraft(
   async function ensureLoaded() {
     if (loadedFromDb) return;
     loadedFromDb = true;
-    await loadSessionById("active");
+    await refreshSessionList();
+    if (sessions.some((s) => s.id === "active")) {
+      await loadSessionById("active");
+    } else if (sessions.length > 0) {
+      await loadSessionById(sessions[0].id);
+    }
   }
 
   function persistSession() {
@@ -615,15 +620,41 @@ export function registerCraft(
       }
 
       case "delete-session": {
-        if (act.sessionId === session.id) {
-          throw Error("Нельзя удалить активный проект — сначала переключитесь на другой.");
-        }
+        const targetId = act.sessionId;
         if (options.goCall) {
           await options
-            .goCall("craft_reset", { sessionId: act.sessionId })
+            .goCall("craft_reset", { sessionId: targetId })
             .catch(console.error);
         }
         await refreshSessionList();
+        if (targetId === session.id) {
+          cancelPlanJob();
+          plan = undefined;
+          comparison = undefined;
+          errorMsg = undefined;
+          importError = undefined;
+          const fallback = sessions.find((s) => s.id !== targetId);
+          if (fallback) {
+            await loadSessionById(fallback.id);
+          } else {
+            const fresh = defaultSession(
+              session.item.baseId,
+              session.catalogPatch,
+              currentPriceSheet().league,
+            );
+            session = {
+              ...fresh,
+              id: "active",
+              title: "Основной проект",
+              manualPrices: { ...session.manualPrices },
+              limits: session.limits,
+              pinned: session.pinned,
+              collapsed: session.collapsed,
+            };
+            persistSession();
+            await refreshSessionList();
+          }
+        }
         return broadcast();
       }
 
@@ -703,6 +734,76 @@ export function registerCraft(
         return;
       }
       await handleImportProposal(text);
+    },
+    async handleOpenFromHud(text: string) {
+      await ensureLoaded();
+      cancelPlanJob();
+      checking = false;
+      importError = undefined;
+      try {
+        const imported = await sendWorker({ kind: "import", text }).promise;
+        if (imported.kind !== "import") return;
+        if (!imported.item) {
+          const msg = imported.issues.map((i) => i.reason).join(" ");
+          importError =
+            msg || "Не удалось разобрать описание предмета из HUD.";
+          broadcast();
+          return;
+        }
+        const rawLines = text
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter(
+            (l) =>
+              l &&
+              !l.startsWith("Item Class:") &&
+              !l.startsWith("Rarity:") &&
+              l !== "--------",
+          );
+        const derivedTitle = rawLines[0] || "Новый крафт";
+
+        const currentHasWork =
+          session.goal.length > 0 ||
+          session.steps.length > 0 ||
+          session.item.affixes.length > 0;
+        if (currentHasWork) {
+          persistSession();
+        }
+        const nextId = currentHasWork
+          ? "proj-" + randomUUID().slice(0, 8)
+          : session.id;
+        const fresh = defaultSession(
+          imported.item.baseId,
+          session.catalogPatch,
+          currentPriceSheet().league,
+        );
+        session = {
+          ...fresh,
+          id: nextId,
+          title: derivedTitle,
+          item: imported.item,
+          goal: [],
+          steps: [],
+          pendingProposal: undefined,
+          manualPrices: { ...session.manualPrices },
+          limits: session.limits,
+          pinned: session.pinned,
+          collapsed: session.collapsed,
+        };
+        plan = undefined;
+        comparison = undefined;
+        errorMsg = undefined;
+        importError = undefined;
+        persistSession();
+        await refreshSessionList();
+        broadcast();
+      } catch (err) {
+        importError =
+          err instanceof Error
+            ? err.message
+            : "Не удалось импортировать предмет из HUD.";
+        broadcast();
+      }
     },
     syncMarket() {
       if (loadedFromDb) broadcast();

@@ -13,6 +13,8 @@ import {
   ArrowLeft,
   RefreshCw,
   FileUp,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from "lucide-react";
 import type { Panel } from "../model";
 import { age } from "../price";
@@ -46,6 +48,7 @@ export function Dashboard({ p }: { p: Panel }) {
   });
   const [local, setLocal, failed] = useStored<Hero[]>("localHeroes", []);
   const [choice, choose] = useStored<string>("selectedHero", "");
+  const [collapsed, setCollapsed] = useStored<boolean>("sidebarCollapsed", false);
   const [dialog, open] = useState<"select" | "link">();
   const [busy, wait] = useState(false);
   const [error, warn] = useState("");
@@ -134,9 +137,11 @@ export function Dashboard({ p }: { p: Panel }) {
         }
         onClick={() => navigate(key)}
       >
-        <Icon size={20} />
-        {text}
-        {locked && page !== key && <LockKeyhole className="right" size={13} />}
+        <Icon size={18} />
+        <span className="nav-text">{text}</span>
+        {locked && page !== key && (
+          <LockKeyhole className="right nav-lock" size={13} />
+        )}
       </button>
     );
   }
@@ -154,10 +159,14 @@ export function Dashboard({ p }: { p: Panel }) {
     </button>
   );
   return (
-    <div className="dashboard">
+    <div className={"dashboard" + (collapsed ? " collapsed" : "")}>
       <header>
         <img className="logo" src="./lens.png" alt="" />
         <div className="brand">Wraeclast Lens</div>
+        <div className="crumb">
+          <span>/</span>
+          <span>{title}</span>
+        </div>
         <div
           className="right row small status"
           title={p.issue || (book ? age(book) : "Обновление цен…")}
@@ -180,12 +189,23 @@ export function Dashboard({ p }: { p: Panel }) {
             tab(2);
           }}
         >
-          <Crown size={17} className="gold" />
+          <Crown size={15} className="gold" />
           <span>{book?.League || p.settings.league || "Лига · Авто"}</span>
-          <ChevronDown size={15} />
+          <ChevronDown size={14} />
         </button>
       </header>
       <aside aria-label="Разделы">
+        <button
+          className="nav plain sidebar-toggle"
+          title={collapsed ? "Развернуть меню" : "Свернуть меню"}
+          aria-label={collapsed ? "Развернуть меню" : "Свернуть меню"}
+          aria-expanded={!collapsed}
+          onClick={() => setCollapsed(!collapsed)}
+        >
+          {collapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
+          <span className="nav-text">Свернуть</span>
+        </button>
+        <div className="navline top" />
         <div className="label">Обзор</div>
         {nav("character")}
         {nav("trades")}

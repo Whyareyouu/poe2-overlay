@@ -24,6 +24,7 @@ import {
   rolls,
 } from "./CraftCondition";
 import { CraftPlanPanel } from "./CraftPlanPanel";
+import { CraftSimulatorTab } from "./CraftSimulatorTab";
 import { CraftBasePicker } from "./CraftBasePicker";
 import { CraftSettingsDrawer } from "./CraftSettingsDrawer";
 import { CraftHistoryTab } from "./CraftHistoryTab";
@@ -37,7 +38,7 @@ import "./craft.css";
 
 type Catalog = Extract<CraftResponse, { kind: "catalog" }>;
 type Edit = { group: number; choice?: number; manual?: boolean };
-type SubTab = "plan" | "history";
+type SubTab = "plan" | "simulator" | "history";
 
 const priorityLabel = {
   required: "Обязательно",
@@ -475,7 +476,14 @@ function Builder({ catalog }: { catalog: Catalog }) {
 
     const off = window.lens.onCraftSession((snap) => {
       if (!active) return;
-      setSessionSnap(snap);
+      setSessionSnap((prev) => {
+        if (prev && prev.session.id !== snap.session.id) {
+          setPickingBase(false);
+          setCondEdit(undefined);
+          setSubTab("plan");
+        }
+        return snap;
+      });
       setLocalState((prev) =>
         JSON.stringify(prev.item) === JSON.stringify(snap.session.item) &&
         JSON.stringify(prev.goal) === JSON.stringify(snap.session.goal)
@@ -784,32 +792,30 @@ function Builder({ catalog }: { catalog: Catalog }) {
                   <FolderPlus size={16} />
                 </button>
               )}
-              {sessions.length > 1 && (
-                <button
-                  type="button"
-                  className="plain muted"
-                  title="Удалить другой проект"
-                  aria-label="Удалить другой проект"
-                  onClick={() => {
-                    const other = sessions.find(
-                      (x) => x.id !== sessionSnap.session.id,
-                    );
-                    if (
-                      other &&
-                      confirm(
-                        `Удалить проект «${other.title || other.id}» и его историю?`,
-                      )
-                    ) {
-                      void dispatch({
-                        kind: "delete-session",
-                        sessionId: other.id,
-                      });
-                    }
-                  }}
-                >
-                  <Trash2 size={15} />
-                </button>
-              )}
+              <button
+                type="button"
+                className="plain muted wl-proj-del"
+                title="Удалить текущий проект"
+                aria-label="Удалить текущий проект"
+                onClick={() => {
+                  const cur = sessionSnap.session;
+                  const title =
+                    cur.title ||
+                    (cur.id === "active" ? "Основной проект" : cur.id);
+                  const msg =
+                    sessions.length > 1
+                      ? `Удалить проект «${title}» и всю его историю?`
+                      : `Удалить и очистить проект «${title}»?`;
+                  if (confirm(msg)) {
+                    void dispatch({
+                      kind: "delete-session",
+                      sessionId: cur.id,
+                    });
+                  }
+                }}
+              >
+                <Trash2 size={15} />
+              </button>
             </div>
           )}
         </div>
@@ -856,6 +862,18 @@ function Builder({ catalog }: { catalog: Catalog }) {
             onClick={() => setSubTab("plan")}
           >
             План крафта
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === "simulator"}
+            className={"wl-subtab" + (subTab === "simulator" ? " on" : "")}
+            onClick={() => {
+              setCondEdit(undefined);
+              setSubTab("simulator");
+            }}
+          >
+            Симулятор
           </button>
           <button
             type="button"
@@ -1610,7 +1628,7 @@ function Builder({ catalog }: { catalog: Catalog }) {
             </section>
           </div>
 
-          {/* Right Column: Inline Condition Picker OR Plan Panel */}
+          {/* Right Column: Inline Condition Picker OR Plan Panel OR Simulator */}
           {condEdit && view ? (
             <ConditionPanel
               view={view}
@@ -1622,6 +1640,16 @@ function Builder({ catalog }: { catalog: Catalog }) {
               }
               close={() => setCondEdit(undefined)}
               save={saveCondition}
+            />
+          ) : subTab === "simulator" && sessionSnap ? (
+            <CraftSimulatorTab
+              snap={sessionSnap}
+              consumables={catalog.consumables}
+              goalLabels={goal.map((g, i) =>
+                view && g.choices.length > 0
+                  ? g.choices.map((c) => conditionLabel(view, c)).join(" / ")
+                  : `Условие ${i + 1}`,
+              )}
             />
           ) : (
             sessionSnap && (

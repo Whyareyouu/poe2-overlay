@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import {
   Check,
   ExternalLink,
+  FlaskConical,
+  Hammer,
   Play,
   Plus,
   RotateCcw,
@@ -19,6 +21,7 @@ import type { VictimOutcome } from "../craft/mdp.mts";
 import type { ItemState } from "../craft/rules.mts";
 import type { Inspection } from "../craft/builder.mts";
 import { CurrencyIcon } from "../Currency";
+import { artwork } from "./profile";
 import { Corners } from "./shared";
 import type { ConsumableEntry } from "./CraftSettingsDrawer";
 
@@ -44,6 +47,25 @@ function victimBadge(v: VictimOutcome["verdict"]) {
     default:
       return { text: "○ Расходный мод", cls: "muted" };
   }
+}
+
+function StepIconTile({
+  name,
+  active,
+}: {
+  name: string;
+  active?: boolean;
+}) {
+  const hasArt = Boolean(artwork(name));
+  return (
+    <span className={"wl-step-icon-tile" + (active ? " active" : "")}>
+      {hasArt ? (
+        <CurrencyIcon name={name} size={22} />
+      ) : (
+        <Hammer size={15} className="wl-step-icon-fallback" />
+      )}
+    </span>
+  );
 }
 
 function buildBaseTradeUrl(
@@ -188,6 +210,58 @@ export function CraftPlanPanel({
   );
   const canReveal =
     session.item.rarity === "Rare" && (view?.revealPool.length ?? 0) > 0;
+
+  const paretoSteps = useMemo(() => {
+    if (!comparison) return [];
+    const uniqueSteps: typeof comparison.all = [];
+    const seenStepNames = new Set<string>();
+    for (const p of [
+      ...comparison.recommended,
+      ...comparison.all.filter((x) => x.pareto),
+    ]) {
+      if (seenStepNames.has(p.nextStep.name)) continue;
+      seenStepNames.add(p.nextStep.name);
+      uniqueSteps.push(p);
+      if (uniqueSteps.length >= 6) break;
+    }
+    return uniqueSteps;
+  }, [comparison]);
+
+  const riskSummary = useMemo(() => {
+    if (!activePlan) return null;
+    const { total, brick, loseCondition, loseProtected } = activePlan.risk;
+    if (total <= 0) {
+      return {
+        label: "Риск маршрута",
+        value: "Безопасно",
+        sub: "без потерь и тупика",
+        cls: "pos",
+        title: "Маршрут не рискует потерять нужные свойства или испортить базу.",
+      };
+    }
+    const hasLoss = loseCondition > 0 || (loseProtected ?? 0) > 0;
+    if (brick > 0 && !hasLoss) {
+      return {
+        label: "Риск тупика",
+        value: pct(brick),
+        sub: "испортить базу (brick)",
+        cls: "neg",
+        title:
+          "Вероятность попасть в необратимый тупик на маршруте (например, закрепить не то свойство), после чего потребуется новая база.",
+      };
+    }
+    const parts: string[] = [];
+    if (loseCondition > 0) parts.push(`потеря: ${pct(loseCondition)}`);
+    if (brick > 0) parts.push(`тупик: ${pct(brick)}`);
+    return {
+      label: "Риск маршрута",
+      value: pct(total),
+      sub: parts.join(" · ") || "потеря свойства",
+      cls: "neg",
+      title:
+        "Суммарный риск на маршруте: потеря уже полученного свойства или необратимый тупик.",
+    };
+  }, [activePlan]);
 
   return (
     <div className="wl-plan-col">
@@ -513,212 +587,489 @@ export function CraftPlanPanel({
             </div>
           )}
 
-          {/* Hero Next Step Card OR Prompt to Calculate */}
+          {/* Summary Card + Unified Affixsmith-Style Step-by-Step Timeline */}
           {activePlan ? (
-            <section className="wl-hero wl-step-hero">
-              <Corners />
-              <div className="row wrap">
-                <span className="gold small">Следующий шаг</span>
-                <span className="craft-badges">
-                  <span className="craft-badge dim">
-                    {activePlan.accuracyLabel}
-                  </span>
-                  {baseName && (
+            <>
+              <section className="wl-hero wl-summary-hero">
+                <Corners />
+                <div className="wl-summary-head">
+                  <div className="row wrap">
+                    <span className="gold small">План крафта</span>
+                    <span className="craft-badge dim">
+                      {activePlan.accuracyLabel}
+                    </span>
+                    {baseName && (
+                      <button
+                        type="button"
+                        className="plain muted small row"
+                        title="Найти аналогичную базу на PoE2 Trade"
+                        onClick={() =>
+                          window.lens.trade(
+                            buildBaseTradeUrl(
+                              priceSheet.league || "Standard",
+                              baseName,
+                              session.item.ilvl,
+                            ),
+                          )
+                        }
+                      >
+                        <ExternalLink size={13} /> Trade
+                      </button>
+                    )}
+                  </div>
+                  <div className="row wrap">
+                    {!activePlan.cost.complete && (
+                      <button
+                        type="button"
+                        className="btn flat wl-sm-btn"
+                        onClick={onOpenSettings}
+                      >
+                        Указать цены ({activePlan.cost.missingItems.length})
+                      </button>
+                    )}
+                    {canReveal && onOpenReveal && (
+                      <button
+                        type="button"
+                        className="btn flat wl-sm-btn"
+                        onClick={onOpenReveal}
+                      >
+                        <Sparkles size={13} /> Well of Souls
+                      </button>
+                    )}
                     <button
                       type="button"
-                      className="plain muted small row"
-                      title="Найти аналогичную базу на PoE2 Trade"
-                      onClick={() =>
-                        window.lens.trade(
-                          buildBaseTradeUrl(
-                            priceSheet.league || "Standard",
-                            baseName,
-                            session.item.ilvl,
-                          ),
-                        )
-                      }
+                      className="btn main wl-sm-btn"
+                      disabled={snap.busy}
+                      onClick={() => void onDispatch({ kind: "plan" })}
                     >
-                      <ExternalLink size={13} /> Trade
+                      <Play size={13} /> Пересчитать
                     </button>
+                  </div>
+                </div>
+
+                {/* 3-Column KPI Strip */}
+                <div className="wl-hero-kpis">
+                  <div
+                    className="wl-hero-kpi"
+                    title="Вероятность полностью довести предмет до цели за одну попытку (на одной базе) без тупика"
+                  >
+                    <div className="wl-kpi-title">Шанс закрыть цель</div>
+                    <div className="wl-hero-kpi-val">
+                      {activePlan.successes === 0 &&
+                      activePlan.source === "simulation"
+                        ? formatZeroSuccesses(activePlan.completed, activePlan.ci)
+                        : pct(activePlan.attemptSuccess)}
+                    </div>
+                    <div className="wl-kpi-sub">
+                      {activePlan.nextStep.stepChance >= 1 - 1e-9
+                        ? "за этот шаг"
+                        : `на 1 базе · этот шаг: ${pct(activePlan.nextStep.stepChance)}`}
+                    </div>
+                  </div>
+                  <div
+                    className="wl-hero-kpi"
+                    title="Ожидаемые суммарные затраты до достижения цели с учётом вероятности успеха"
+                  >
+                    <div className="wl-kpi-title">Ожидаемая цена</div>
+                    <div className="wl-hero-kpi-val gold">
+                      {activePlan.cost.expectedTotalCost !== null
+                        ? formatExalted(
+                            activePlan.cost.expectedTotalCost,
+                            priceSheet,
+                          )
+                        : "—"}
+                    </div>
+                    <div className="wl-kpi-sub">
+                      этот шаг:{" "}
+                      {formatExalted(activePlan.cost.stepCost, priceSheet)}
+                    </div>
+                  </div>
+                  {riskSummary && (
+                    <div className="wl-hero-kpi" title={riskSummary.title}>
+                      <div className="wl-kpi-title">{riskSummary.label}</div>
+                      <div className={"wl-hero-kpi-val " + riskSummary.cls}>
+                        {riskSummary.value}
+                      </div>
+                      <div className="wl-kpi-sub">{riskSummary.sub}</div>
+                    </div>
                   )}
-                </span>
-              </div>
+                </div>
 
-              <div className="wl-step-title">
-                {activePlan.nextStep.actionId && (
-                  <CurrencyIcon
-                    name={
-                      consumableById.get(activePlan.nextStep.actionId)?.name ??
-                      activePlan.nextStep.name
-                    }
-                  />
+                {activePlan.cost.budget && (
+                  <p className="muted small">
+                    В бюджете{" "}
+                    {formatExalted(activePlan.cost.budget.budget, priceSheet)}:{" "}
+                    <strong className="light">
+                      {pct(activePlan.cost.budget.budgetSuccess)}
+                    </strong>{" "}
+                    ({activePlan.cost.budget.attempts} попыток)
+                  </p>
                 )}
-                <span>{activePlan.nextStep.name}</span>
-              </div>
 
-              <p className="wl-step-desc">
-                {activePlan.nextStep.expectedEffect}
-              </p>
+                {activePlan.limitations.length > 0 && (
+                  <div className="wl-warn-list">
+                    {activePlan.limitations.map((lim, i) => (
+                      <div key={i} className="wl-warn-item">
+                        <ShieldAlert size={13} className="wl-warn-icon" />
+                        <span>{lim}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
 
-              {/* 3-Column KPI Strip */}
-              <div className="wl-hero-kpis">
-                <div className="wl-hero-kpi">
-                  <div className="wl-kpi-title">Шанс за попытку</div>
-                  <div className="wl-hero-kpi-val">
-                    {activePlan.successes === 0 &&
-                    activePlan.source === "simulation"
-                      ? formatZeroSuccesses(activePlan.completed, activePlan.ci)
-                      : pct(activePlan.attemptSuccess)}
+              {/* Contextual Well of Souls Comparator Card */}
+              {plan?.revealDecision && (
+                <section className="wl-hero wl-wos">
+                  <div className="row wrap">
+                    <Sparkles size={20} className="wl-wos-icon" />
+                    <div>
+                      <div className="wl-wos-eyebrow">
+                        Well of Souls · Раскрытие{" "}
+                        {plan.revealDecision.side === "prefix"
+                          ? "префикса"
+                          : "суффикса"}
+                      </div>
+                      <h3 className="wl-serif-h3">Сравнение 3 вариантов</h3>
+                    </div>
+                    {onOpenReveal && (
+                      <button
+                        type="button"
+                        className="btn flat right"
+                        onClick={onOpenReveal}
+                      >
+                        Изменить варианты
+                      </button>
+                    )}
                   </div>
-                  <div className="wl-kpi-sub">
-                    этот шаг: {pct(activePlan.nextStep.stepChance)}
-                  </div>
-                </div>
-                <div className="wl-hero-kpi">
-                  <div className="wl-kpi-title">Ожидаемая цена</div>
-                  <div className="wl-hero-kpi-val gold">
-                    {activePlan.cost.expectedTotalCost !== null
-                      ? formatExalted(
-                          activePlan.cost.expectedTotalCost,
-                          priceSheet,
-                        )
-                      : "—"}
-                  </div>
-                  <div className="wl-kpi-sub">
-                    шаг: {formatExalted(activePlan.cost.stepCost, priceSheet)}
-                  </div>
-                </div>
-                <div className="wl-hero-kpi">
-                  <div className="wl-kpi-title">Снятие свойства</div>
+
                   <div
                     className={
-                      "wl-hero-kpi-val " +
-                      (activePlan.risk.total > 0 ? "neg" : "pos")
+                      "wl-wos-banner " +
+                      (plan.revealDecision.recommendReroll ? "reroll" : "ok")
                     }
                   >
-                    {activePlan.risk.total > 0
-                      ? `Да (${pct(activePlan.risk.total)})`
-                      : "Нет"}
+                    {plan.revealDecision.recommendReroll
+                      ? "✦ Рекомендуется переброс (Omen of Abyssal Echoes): "
+                      : "✓ Переброс не нужен: "}
+                    {plan.revealDecision.rerollNote ||
+                      (plan.revealDecision.recommendReroll
+                        ? "ни один из 3 вариантов не закрывает цель."
+                        : "есть подходящий вариант.")}
                   </div>
-                  <div className="wl-kpi-sub">
-                    {activePlan.risk.brick > 0
-                      ? `тупик: ${pct(activePlan.risk.brick)}`
-                      : "безопасно для цели"}
-                  </div>
-                </div>
-              </div>
 
-              {activePlan.cost.budget && (
-                <p className="muted small">
-                  В бюджете{" "}
-                  {formatExalted(activePlan.cost.budget.budget, priceSheet)}:{" "}
-                  <strong className="light">
-                    {pct(activePlan.cost.budget.budgetSuccess)}
-                  </strong>{" "}
-                  ({activePlan.cost.budget.attempts} попыток)
-                </p>
-              )}
-
-              {activePlan.nextStep.victims &&
-                activePlan.nextStep.victims.length > 0 && (
-                  <div className="craft-victims">
-                    <small className="muted">
-                      Какие свойства под риском на этом шаге:
-                    </small>
-                    {activePlan.nextStep.victims.map((v) => {
-                      const badge = victimBadge(v.verdict);
+                  <div className="wl-wos-grid">
+                    {plan.revealDecision.choices.map((ch) => {
+                      const status =
+                        ch.status === "met"
+                          ? "best"
+                          : ch.status === "blocked" || !ch.preservesProtected
+                            ? "miss"
+                            : "partial";
+                      const tagText =
+                        status === "best"
+                          ? "★ Лучший выбор"
+                          : status === "miss"
+                            ? "✗ Не подходит"
+                            : `Полезно (${ch.hits}/${ch.need})`;
                       return (
-                        <div key={v.modId} className="craft-victim-row">
-                          <span className="grow">
-                            {v.label}{" "}
-                            <small className="muted">
-                              ({v.side === "prefix" ? "П" : "С"}
-                              {v.reqLevel !== undefined ? ` · ур. ${v.reqLevel}` : ""})
-                            </small>
+                        <div
+                          key={ch.modId}
+                          className={"wl-wos-card " + status}
+                        >
+                          <span className={"wl-wos-tag " + status}>
+                            {tagText}
                           </span>
-                          <span className={badge.cls}>{badge.text}</span>
-                          <strong>{pct(v.chance)}</strong>
+                          <div className="wl-wos-title">{ch.label}</div>
+                          <p className="muted small grow">{ch.reason}</p>
+                          <div className="wl-wos-meta">
+                            {ch.removalCost && ch.status !== "met" && (
+                              <div>
+                                Снятие:{" "}
+                                <strong className="light">
+                                  {ch.removalCost.cost.complete
+                                    ? formatExalted(
+                                        ch.removalCost.cost.knownCost,
+                                        priceSheet,
+                                      )
+                                    : "нет цены"}{" "}
+                                  ({ch.removalCost.label})
+                                </strong>
+                              </div>
+                            )}
+                            {ch.blockedWeight > 0 && ch.status !== "met" && (
+                              <div>Блокирует вес: {ch.blockedWeight}</div>
+                            )}
+                          </div>
+                          {ch.status !== "blocked" && ch.preservesProtected && (
+                            <button
+                              type="button"
+                              className={
+                                status === "best"
+                                  ? "btn main wl-full"
+                                  : "btn flat wl-full"
+                              }
+                              onClick={() => {
+                                setWosTried(ch.modId);
+                                void runSandbox("choose", [], [ch.modId]);
+                              }}
+                            >
+                              {wosTried === ch.modId
+                                ? "✓ Примерено к предмету"
+                                : "Примерить выбор"}
+                            </button>
+                          )}
                         </div>
                       );
                     })}
                   </div>
-                )}
+                </section>
+              )}
 
-              <div className="row wrap">
-                <button
-                  type="button"
-                  className="btn main"
-                  disabled={snap.busy}
-                  onClick={() => void onDispatch({ kind: "plan" })}
-                >
-                  <Play size={14} /> Пересчитать маршруты
-                </button>
-                {!activePlan.cost.complete && (
-                  <button
-                    type="button"
-                    className="btn flat"
-                    onClick={onOpenSettings}
-                  >
-                    Указать цены ({activePlan.cost.missingItems.length})
-                  </button>
-                )}
-              </div>
-
-              {(sandbox.summary || sandbox.error) && (
-                <div className="craft-sandbox">
+              {/* Unified Step-by-Step Vertical Timeline (Affixsmith-inspired) */}
+              <section className="panel wl-timeline-card">
+                <div className="wl-sec-head">
                   <div className="row wrap">
-                    <strong>Песочница:</strong>
-                    <span className={sandbox.error ? "neg" : "gold"}>
-                      {sandbox.error || sandbox.summary}
-                    </span>
+                    <h3 className="wl-serif-h3">Пошаговый маршрут</h3>
+                    {activePlan.stepsPreview &&
+                      activePlan.stepsPreview.length > 1 && (
+                        <span className="craft-badge dim">
+                          {activePlan.stepsPreview.length} шагов
+                        </span>
+                      )}
                   </div>
-                  {sandbox.item && (
-                    <div className="row wrap">
-                      <button
-                        type="button"
-                        className="btn main"
-                        onClick={() => {
-                          const simItem = sandbox.item!;
-                          setSandbox({ busy: false });
-                          void onDispatch(
-                            { kind: "update", patch: { item: simItem } },
-                            true,
-                          );
-                        }}
-                      >
-                        Применить к черновику
-                      </button>
-                      <button
-                        type="button"
-                        className="btn flat"
-                        onClick={() => setSandbox({ busy: false })}
-                      >
-                        Закрыть
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {activePlan.limitations.map((lim, i) => (
-                <small key={i} className="neg row">
-                  <ShieldAlert size={13} /> {lim}
-                </small>
-              ))}
-
-              {plan?.craftTips && plan.craftTips.length > 0 && (
-                <div className="craft-tips">
-                  <small className="gold row">
-                    <Sparkles size={13} /> Тактические синергии и оптимизация бюджета
+                  <small className="muted">
+                    После клика в игре нажмите Alt+C
                   </small>
-                  {plan.craftTips.map((tip, i) => (
-                    <small key={i} className="craft-tip-line">
-                      • {tip}
-                    </small>
-                  ))}
                 </div>
-              )}
-            </section>
+
+                <ol className="wl-tl">
+                  {/* Step 1: Current Active Step (always expanded with details, branches, sandbox) */}
+                  <li className="wl-tl-item active">
+                    <div className="wl-tl-rail" aria-hidden="true">
+                      <span className="wl-tl-num">1</span>
+                    </div>
+                    <div className="wl-tl-content">
+                      <div className="wl-tl-head">
+                        <StepIconTile
+                          active
+                          name={
+                            (activePlan.nextStep.actionId
+                              ? consumableById.get(
+                                  activePlan.nextStep.actionId,
+                                )?.name
+                              : undefined) ?? activePlan.nextStep.name
+                          }
+                        />
+                        <div className="wl-tl-title-wrap">
+                          <div className="wl-tl-title">
+                            {activePlan.nextStep.name}
+                          </div>
+                          <span className="wl-tl-now-tag">Сейчас</span>
+                        </div>
+                        <div className="wl-tl-meta">
+                          {activePlan.nextStep.stepChance >= 1 - 1e-9 ? (
+                            <span className="wl-tl-chance pos">
+                              верный шаг
+                            </span>
+                          ) : activePlan.nextStep.stepChance > 0 ? (
+                            <span className="wl-tl-chance">
+                              {pct(activePlan.nextStep.stepChance)}
+                            </span>
+                          ) : null}
+                          <span className="wl-tl-cost">
+                            {formatExalted(activePlan.cost.stepCost, priceSheet)}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="wl-tl-body">
+                        <p className="wl-tl-desc">
+                          {activePlan.nextStep.expectedEffect}
+                        </p>
+
+                        {activePlan.nextStep.victims &&
+                          activePlan.nextStep.victims.length > 0 && (
+                            <div className="craft-victims">
+                              <small className="muted">
+                                Какие свойства под риском на этом шаге:
+                              </small>
+                              {activePlan.nextStep.victims.map((v) => {
+                                const badge = victimBadge(v.verdict);
+                                return (
+                                  <div key={v.modId} className="craft-victim-row">
+                                    <span className="grow">
+                                      {v.label}{" "}
+                                      <small className="muted">
+                                        ({v.side === "prefix" ? "П" : "С"}
+                                        {v.reqLevel !== undefined
+                                          ? ` · ур. ${v.reqLevel}`
+                                          : ""}
+                                        )
+                                      </small>
+                                    </span>
+                                    <span className={badge.cls}>
+                                      {badge.text}
+                                    </span>
+                                    <strong>{pct(v.chance)}</strong>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                        {/* Outcomes / Branches nested directly under Step 1 */}
+                        {activePlan.branches.length > 0 && (
+                          <div className="wl-step-branches">
+                            <div className="wl-step-branches-label">
+                              Возможные исходы этого шага
+                            </div>
+                            <div className="wl-branch-list">
+                              {activePlan.branches.map((br, i) => (
+                                <div key={i} className="wl-branch-item">
+                                  <div className="wl-branch-main">
+                                    <div className="wl-branch-top">
+                                      <span
+                                        className={
+                                          "wl-branch-prob " +
+                                          (br.riskNote ? "neg" : "gold")
+                                        }
+                                      >
+                                        {pct(br.probability)}
+                                      </span>
+                                      <strong className="wl-branch-cond">
+                                        {br.condition}
+                                      </strong>
+                                    </div>
+                                    {br.expectedEffect && (
+                                      <small className="muted">
+                                        {br.expectedEffect}
+                                      </small>
+                                    )}
+                                    {br.riskNote && (
+                                      <small className="neg">
+                                        {br.riskNote}
+                                      </small>
+                                    )}
+                                  </div>
+                                  <div className="wl-branch-next">
+                                    <span className="wl-branch-arrow">→</span>
+                                    <span>{br.nextAction}</span>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Try-it-first Sandbox Action + Stop Condition */}
+                        <div className="wl-tl-actions">
+                          {activePlan.nextStep.kind === "action" &&
+                            activePlan.nextStep.actionId && (
+                              <button
+                                type="button"
+                                className="btn flat wl-sm-btn"
+                                disabled={sandbox.busy}
+                                onClick={() =>
+                                  void runSandbox(
+                                    activePlan.nextStep.actionId!,
+                                    activePlan.nextStep.omens,
+                                    activePlan.nextStep.outcomes,
+                                  )
+                                }
+                              >
+                                <FlaskConical size={13} /> Примерить шаг
+                              </button>
+                            )}
+                          {activePlan.stopCondition && (
+                            <small className="muted">
+                              {activePlan.stopCondition}
+                            </small>
+                          )}
+                        </div>
+
+                        {(sandbox.summary || sandbox.error) && (
+                          <div className="craft-sandbox">
+                            <div className="row wrap">
+                              <strong>Песочница:</strong>
+                              <span className={sandbox.error ? "neg" : "gold"}>
+                                {sandbox.error || sandbox.summary}
+                              </span>
+                            </div>
+                            {sandbox.item && (
+                              <div className="row wrap">
+                                <button
+                                  type="button"
+                                  className="btn main wl-sm-btn"
+                                  onClick={() => {
+                                    const simItem = sandbox.item!;
+                                    setSandbox({ busy: false });
+                                    void onDispatch(
+                                      {
+                                        kind: "update",
+                                        patch: { item: simItem },
+                                      },
+                                      true,
+                                    );
+                                  }}
+                                >
+                                  Применить к черновику
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn flat wl-sm-btn"
+                                  onClick={() => setSandbox({ busy: false })}
+                                >
+                                  Закрыть
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </li>
+
+                  {/* Subsequent Steps (2, 3, ...) on the exact same vertical timeline */}
+                  {activePlan.stepsPreview &&
+                    activePlan.stepsPreview.slice(1).map((st, idx) => (
+                      <li key={idx + 2} className="wl-tl-item">
+                        <div className="wl-tl-rail" aria-hidden="true">
+                          <span className="wl-tl-num">{idx + 2}</span>
+                        </div>
+                        <div className="wl-tl-content">
+                          <div className="wl-tl-head">
+                            <StepIconTile name={st.step} />
+                            <div className="wl-tl-title-wrap">
+                              <div className="wl-tl-title">{st.step}</div>
+                            </div>
+                            <div className="wl-tl-meta">
+                              {st.chance !== undefined &&
+                                (st.chance >= 1 - 1e-9 ? (
+                                  <span className="wl-tl-chance pos">
+                                    верный шаг
+                                  </span>
+                                ) : (
+                                  <span className="wl-tl-chance">
+                                    {pct(st.chance)}
+                                  </span>
+                                ))}
+                              {st.cost !== undefined && (
+                                <span className="wl-tl-cost">
+                                  {formatExalted(st.cost, priceSheet)}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          {st.detail && (
+                            <p className="wl-tl-detail">{st.detail}</p>
+                          )}
+                        </div>
+                      </li>
+                    ))}
+                </ol>
+              </section>
+            </>
           ) : (
             !snap.busy && (
               <section className="wl-hero wl-step-hero">
@@ -742,232 +1093,20 @@ export function CraftPlanPanel({
             )
           )}
 
-          {/* Contextual Well of Souls Comparator Card */}
-          {plan?.revealDecision && (
-            <section className="wl-hero wl-wos">
-              <div className="row wrap">
-                <Sparkles size={20} className="wl-wos-icon" />
-                <div>
-                  <div className="wl-wos-eyebrow">
-                    Well of Souls · Раскрытие{" "}
-                    {plan.revealDecision.side === "prefix"
-                      ? "префикса"
-                      : "суффикса"}
-                  </div>
-                  <h3 className="wl-serif-h3">Сравнение 3 вариантов</h3>
-                </div>
-                {onOpenReveal && (
-                  <button
-                    type="button"
-                    className="btn flat right"
-                    onClick={onOpenReveal}
-                  >
-                    Изменить варианты
-                  </button>
-                )}
-              </div>
-
-              <div
-                className={
-                  "wl-wos-banner " +
-                  (plan.revealDecision.recommendReroll ? "reroll" : "ok")
-                }
-              >
-                {plan.revealDecision.recommendReroll
-                  ? "✦ Рекомендуется переброс (Omen of Abyssal Echoes): "
-                  : "✓ Переброс не нужен: "}
-                {plan.revealDecision.rerollNote ||
-                  (plan.revealDecision.recommendReroll
-                    ? "ни один из 3 вариантов не закрывает цель."
-                    : "есть подходящий вариант.")}
-              </div>
-
-              <div className="wl-wos-grid">
-                {plan.revealDecision.choices.map((ch) => {
-                  const status =
-                    ch.status === "met"
-                      ? "best"
-                      : ch.status === "blocked" || !ch.preservesProtected
-                        ? "miss"
-                        : "partial";
-                  const tagText =
-                    status === "best"
-                      ? "★ Лучший выбор"
-                      : status === "miss"
-                        ? "✗ Не подходит"
-                        : `Полезно (${ch.hits}/${ch.need})`;
-                  return (
-                    <div
-                      key={ch.modId}
-                      className={"wl-wos-card " + status}
-                    >
-                      <span className={"wl-wos-tag " + status}>{tagText}</span>
-                      <div className="wl-wos-title">{ch.label}</div>
-                      <p className="muted small grow">{ch.reason}</p>
-                      <div className="wl-wos-meta">
-                        {ch.removalCost && ch.status !== "met" && (
-                          <div>
-                            Снятие:{" "}
-                            <strong className="light">
-                              {ch.removalCost.cost.complete
-                                ? formatExalted(
-                                    ch.removalCost.cost.knownCost,
-                                    priceSheet,
-                                  )
-                                : "нет цены"}{" "}
-                              ({ch.removalCost.label})
-                            </strong>
-                          </div>
-                        )}
-                        {ch.blockedWeight > 0 && ch.status !== "met" && (
-                          <div>Блокирует вес: {ch.blockedWeight}</div>
-                        )}
-                      </div>
-                      {ch.status !== "blocked" && ch.preservesProtected && (
-                        <button
-                          type="button"
-                          className={
-                            status === "best" ? "btn main wl-full" : "btn flat wl-full"
-                          }
-                          onClick={() => {
-                            setWosTried(ch.modId);
-                            void runSandbox("choose", [], [ch.modId]);
-                          }}
-                        >
-                          {wosTried === ch.modId
-                            ? "✓ Примерено к предмету"
-                            : "Примерить выбор"}
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-          )}
-
-          {/* Collapsible Details: After Attempt / Branches / Timeline / Desecration */}
-          <details className="panel wl-details">
-            <summary className="gold">
-              После попытки · развилки и траектория
-            </summary>
-            <div className="wl-details-body">
-              <p className="small">
-                Обновите предмет через Alt+C после применения валюты.
-                {activePlan ? ` ${activePlan.stopCondition}` : ""}
-              </p>
-
-              {canReveal && onOpenReveal && (
-                <div>
-                  <button
-                    type="button"
-                    className="btn"
-                    onClick={onOpenReveal}
-                  >
-                    <Sparkles size={14} /> Сравнить варианты Well of Souls
-                  </button>
-                </div>
-              )}
-
-              {comparison &&
-                comparison.all.filter((p) => p.pareto).length > 1 && (
-                  <div className="craft-pareto">
-                    <strong>Альтернативные оптимальные шаги (Парето-фронт)</strong>
-                    {(() => {
-                      const uniqueSteps: typeof comparison.all = [];
-                      const seenStepNames = new Set<string>();
-                      for (const p of [
-                        ...comparison.recommended,
-                        ...comparison.all.filter((x) => x.pareto),
-                      ]) {
-                        if (seenStepNames.has(p.nextStep.name)) continue;
-                        seenStepNames.add(p.nextStep.name);
-                        uniqueSteps.push(p);
-                        if (uniqueSteps.length >= 6) break;
-                      }
-                      return uniqueSteps.map((p) => (
-                        <div
-                          key={p.id}
-                          className={
-                            "craft-pareto-row" +
-                            (p.id === activePlan?.id ? " current" : "")
-                          }
-                        >
-                          <div className="grow min-w-0">
-                            <div className="row wrap">
-                              <strong>{p.nextStep.name}</strong>
-                              {p.strategyLabels.map((lbl) => (
-                                <span key={lbl} className="craft-badge">
-                                  {lbl}
-                                </span>
-                              ))}
-                            </div>
-                            <small className="muted">
-                              Шаг: {formatExalted(p.cost.stepCost, priceSheet)} · Итог:{" "}
-                              {p.cost.expectedTotalCost !== null
-                                ? formatExalted(p.cost.expectedTotalCost, priceSheet)
-                                : "—"}{" "}
-                              · Шанс: {pct(p.attemptSuccess)} · Риск:{" "}
-                              {pct(p.risk.total)}
-                            </small>
-                          </div>
-                          {p.strategies[0] &&
-                          p.strategies[0] !== session.selectedStrategy ? (
-                            <button
-                              type="button"
-                              className="btn flat wl-sm-btn"
-                              onClick={() =>
-                                void onDispatch({
-                                  kind: "update",
-                                  patch: { selectedStrategy: p.strategies[0] },
-                                })
-                              }
-                            >
-                              Выбрать
-                            </button>
-                          ) : null}
-                        </div>
-                      ));
-                    })()}
-                  </div>
-                )}
-
-              {activePlan?.stepsPreview &&
-                activePlan.stepsPreview.length > 1 && (
-                  <div className="craft-timeline">
-                    <strong>Основная траектория шагов</strong>
-                    <ol>
-                      {activePlan.stepsPreview.map((st, idx) => (
-                        <li key={idx}>
-                          <div className="row wrap">
-                            <strong>{st.step}</strong>
-                            {st.cost !== undefined && (
-                              <small className="gold right">
-                                {formatExalted(st.cost, priceSheet)}
-                              </small>
-                            )}
-                          </div>
-                          <small className="muted">{st.detail}</small>
-                        </li>
-                      ))}
-                    </ol>
-                  </div>
-                )}
-
-              {activePlan && activePlan.branches.length > 0 && (
-                <div className="craft-branches">
-                  <strong>Развилки после шага</strong>
-                  {activePlan.branches.map((br, i) => (
-                    <div key={i} className="craft-branch-row">
-                      <div>
-                        <strong>{br.condition}</strong> ({pct(br.probability)})
-                        <small>{br.expectedEffect}</small>
-                        {br.riskNote && (
-                          <small className="neg">{br.riskNote}</small>
-                        )}
-                      </div>
-                      <span className="gold">{br.nextAction}</span>
-                    </div>
+          {/* Tactical Tips & Desecration Guide */}
+          {((plan?.craftTips && plan.craftTips.length > 0) ||
+            plan?.desecrationGuide) && (
+            <div className="wl-notes-stack">
+              {plan?.craftTips && plan.craftTips.length > 0 && (
+                <div className="craft-tips">
+                  <small className="gold row">
+                    <Sparkles size={13} /> Тактические синергии и оптимизация
+                    бюджета
+                  </small>
+                  {plan.craftTips.map((tip, i) => (
+                    <small key={i} className="craft-tip-line">
+                      • {tip}
+                    </small>
                   ))}
                 </div>
               )}
@@ -978,7 +1117,7 @@ export function CraftPlanPanel({
                     Альтернатива: Десекрация ({plan.desecrationGuide.boneName})
                   </strong>
                   {plan.desecrationGuide.directionOmen && (
-                    <p>
+                    <p className="small">
                       <strong>Направление:</strong>{" "}
                       {plan.desecrationGuide.directionOmen.needed
                         ? `Нужен ${plan.desecrationGuide.directionOmen.name}`
@@ -986,19 +1125,84 @@ export function CraftPlanPanel({
                       — {plan.desecrationGuide.directionOmen.reason}
                     </p>
                   )}
-                  <p>{plan.desecrationGuide.echoesNote}</p>
+                  <p className="small muted">{plan.desecrationGuide.echoesNote}</p>
                 </div>
               )}
+            </div>
+          )}
 
-              {plan && (
+          {/* Secondary Collapsible Bars (Affixsmith-style bottom drawers) */}
+          {paretoSteps.length > 1 && (
+            <details className="panel wl-details">
+              <summary>
+                Что ещё можно использовать? ({paretoSteps.length} альтернатив)
+              </summary>
+              <div className="wl-details-body">
+                <div className="craft-pareto">
+                  {paretoSteps.map((p) => (
+                    <div
+                      key={p.id}
+                      className={
+                        "craft-pareto-row" +
+                        (p.id === activePlan?.id ? " current" : "")
+                      }
+                    >
+                      <div className="grow min-w-0">
+                        <div className="row wrap">
+                          <strong>{p.nextStep.name}</strong>
+                          {p.strategyLabels.map((lbl) => (
+                            <span key={lbl} className="craft-badge">
+                              {lbl}
+                            </span>
+                          ))}
+                        </div>
+                        <small className="muted">
+                          Шаг: {formatExalted(p.cost.stepCost, priceSheet)} ·
+                          Итог:{" "}
+                          {p.cost.expectedTotalCost !== null
+                            ? formatExalted(
+                                p.cost.expectedTotalCost,
+                                priceSheet,
+                              )
+                            : "—"}{" "}
+                          · Успех: {pct(p.attemptSuccess)} · Риск:{" "}
+                          {pct(p.risk.total)}
+                        </small>
+                      </div>
+                      {p.strategies[0] &&
+                      p.strategies[0] !== session.selectedStrategy ? (
+                        <button
+                          type="button"
+                          className="btn flat wl-sm-btn"
+                          onClick={() =>
+                            void onDispatch({
+                              kind: "update",
+                              patch: { selectedStrategy: p.strategies[0] },
+                            })
+                          }
+                        >
+                          Выбрать
+                        </button>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </details>
+          )}
+
+          {plan && (
+            <details className="panel wl-details">
+              <summary>Детали расчёта</summary>
+              <div className="wl-details-body">
                 <small className="muted">
                   Состояний: {plan.searchStats.exploredStates} ·{" "}
                   {plan.searchStats.elapsedMs} мс · движок v
                   {plan.searchStats.engineVersion}
                 </small>
-              )}
-            </div>
-          </details>
+              </div>
+            </details>
+          )}
         </>
       )}
     </div>

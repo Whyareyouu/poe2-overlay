@@ -102,8 +102,12 @@ if (!isMainThread && parentPort) {
       process.parentPort.postMessage({ id, error: "Расчёт отменён." });
       return;
     }
-    // Route heavy planning/odds to the non-blocking compute Worker thread!
-    if (request?.kind === "plan" || request?.kind === "odds") {
+    // Route heavy planning/odds/simulation to the non-blocking compute Worker thread!
+    if (
+      request?.kind === "plan" ||
+      request?.kind === "odds" ||
+      request?.kind === "simulate-script"
+    ) {
       try {
         ensureComputeWorker().postMessage({ id, request });
         return;

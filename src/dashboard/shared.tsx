@@ -54,25 +54,7 @@ export function PanelTitle({
   );
 }
 export function Corners() {
-  return (
-    <>
-      {["tl", "tr", "bl", "br"].map((k) => (
-        <svg
-          key={k}
-          aria-hidden="true"
-          viewBox="0 0 28 28"
-          className={"corner " + k}
-        >
-          <path
-            d="M2 27V10L10 2H27M6 22V12L12 6H22M2 2H7V7H2Z"
-            fill="none"
-            stroke="currentColor"
-          />
-          <path d="M8 13L13 8L12 12Z" fill="currentColor" />
-        </svg>
-      ))}
-    </>
-  );
+  return null;
 }
 export function Slot({ base, icon }: { base: string; icon?: string }) {
   const [broken, set] = useState("");

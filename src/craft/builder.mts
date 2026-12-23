@@ -41,6 +41,10 @@ import {
 import { diagnoseReach } from "./reach.mts";
 import { itemCraftingClues, originOfAffix } from "./origin.mts";
 import { answerAffixEdit, buildObjectiveFromCardEdit } from "./change.mts";
+import {
+  runCraftSimulation,
+  simScriptStepSchema,
+} from "./simulator.mts";
 import type { loadCatalog } from "./store.mts";
 
 const request = z.discriminatedUnion("kind", [
@@ -94,6 +98,17 @@ const request = z.discriminatedUnion("kind", [
     actionId: z.string().min(1),
     omens: z.array(z.string()).default([]),
     outcomes: z.array(z.string()).default([]),
+    seed: z.int().optional(),
+    includeLegacy: z.boolean().optional(),
+  }),
+  z.strictObject({
+    kind: z.literal("simulate-script"),
+    item: itemState,
+    goal: objective,
+    steps: z.array(simScriptStepSchema).min(1).max(32),
+    priceSheet: priceSheetSchema,
+    runs: z.int().min(1).max(10000).default(500),
+    maxActionsPerRun: z.int().min(1).max(500).default(80),
     seed: z.int().optional(),
     includeLegacy: z.boolean().optional(),
   }),
@@ -488,6 +503,22 @@ export function createBuilder(snapshot: Snapshot) {
         summary: diff.summary,
         engineVersion: ODDS_ENGINE_VERSION,
       };
+    }
+    if (data.kind === "simulate-script") {
+      return runCraftSimulation(
+        r,
+        {
+          item: data.item,
+          goal: data.goal,
+          steps: data.steps,
+          priceSheet: data.priceSheet,
+          runs: data.runs,
+          maxActionsPerRun: data.maxActionsPerRun,
+          seed: data.seed,
+          includeLegacy: data.includeLegacy,
+        },
+        hooks,
+      );
     }
     if (data.kind === "inspect")
       return inspect(r, data.item, data.goal, data.theme);

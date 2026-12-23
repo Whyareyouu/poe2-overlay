@@ -1,0 +1,57 @@
+:root {
+  color-scheme: dark;
+
+  /* Surfaces (Style 1: Trade Desk / Engineering Terminal) */
+  --bg: #0b0c0e;
+  --bg-overlay: rgba(11, 12, 14, 0.96);
+  --surface: #111317;
+  --surface-2: #161920;
+  --surface-hover: #1c2029;
+  --surface-active: #222733;
+
+  /* Borders */
+  --border: #232732;
+  --border-strong: #323846;
+  --border-subtle: #1b1f28;
+
+  /* Text */
+  --text: #e6e8ec;
+  --text-strong: #f4f6f9;
+  --text-dim: #9aa2b1;
+  --text-muted: #687080;
+
+  /* Primary Accent (Restrained Amber) */
+  --accent: #d99b43;
+  --accent-hover: #e5aa54;
+  --accent-soft: rgba(217, 155, 67, 0.12);
+  --accent-border: rgba(217, 155, 67, 0.45);
+  --accent-text: #0b0c0e;
+
+  /* Semantics */
+  --green: #4ade80;
+  --green-soft: rgba(74, 222, 128, 0.1);
+  --green-border: rgba(74, 222, 128, 0.35);
+  --red: #f87171;
+  --red-soft: rgba(248, 113, 113, 0.1);
+  --red-border: rgba(248, 113, 113, 0.38);
+  --blue: #60a5fa;
+  --blue-soft: rgba(96, 165, 250, 0.12);
+  --blue-border: rgba(96, 165, 250, 0.38);
+
+  /* PoE 2 Domain Colors */
+  --mod: #8ab4f8;
+  --prefix: #f28b82;
+  --suffix: #7cc4fa;
+  --rare: #f2d58a;
+  --unique: #e09658;
+  --divine: #f5b963;
+
+  /* Typography */
+  --font-sans: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+
+  /* Geometry */
+  --radius: 3px;
+  --radius-sm: 2px;
+  --radius-md: 4px;
+}

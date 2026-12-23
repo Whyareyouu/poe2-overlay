@@ -526,7 +526,7 @@ function launch() {
     if (typeof text !== "string" || !text.trim()) return;
     hide();
     showDashboard(false, true);
-    void craftController?.handleCraftHotkey(text);
+    void craftController?.handleOpenFromHud(text);
   });
   ipcMain.on("craft-resize", (e, height: number) => {
     if (e.sender !== craftOverlay.webContents) return;

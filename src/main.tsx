@@ -1,3 +1,4 @@
+import "./tokens.css";
 import { Dashboard } from "./dashboard/Dashboard";
 import { Prices } from "./Prices";
 import { Card } from "./Card";
