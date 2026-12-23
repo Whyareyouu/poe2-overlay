@@ -14,14 +14,14 @@ import (
 )
 
 type command struct {
-	Visible, CraftVisible, AdvancedCopy      bool
-	ID, ScanID                               int
-	Op, Item, Scan, Craft, League, Key, Text string
-	SessionID, OperationID                   string
-	Bounds                                   *bounds
-	Session                                  *market.CraftSessionRecord
-	Commit                                   *market.CraftCommitRequest
-	Confirmed                                []market.CraftExpense
+	Visible, CraftVisible, AdvancedCopy                 bool
+	ID, ScanID                                          int
+	Op, Item, Scan, Inventory, Craft, Mode              string
+	League, Key, Text, SessionID, OperationID           string
+	Bounds                                              *bounds
+	Session                                             *market.CraftSessionRecord
+	Commit                                              *market.CraftCommitRequest
+	Confirmed                                           []market.CraftExpense
 }
 
 var out = json.NewEncoder(os.Stdout)
@@ -85,7 +85,7 @@ func main() {
 					emit("response", c.ID, nil, fmt.Errorf("отсутствуют координаты захвата"))
 					continue
 				}
-				h.captureScan(*c.Bounds, c.ScanID)
+				h.captureScan(*c.Bounds, c.ScanID, c.Mode)
 				emit("response", c.ID, nil, nil)
 			case "bind":
 				initial := h.keys[0].key == 0
@@ -93,7 +93,11 @@ func main() {
 				if craftKey == "" {
 					craftKey = "Alt+C"
 				}
-				err := h.configure(c.Item, c.Scan, craftKey)
+				invKey := c.Inventory
+				if invKey == "" {
+					invKey = "Alt+I"
+				}
+				err := h.configure(c.Item, c.Scan, craftKey, invKey)
 				// On first bind the item hotkey can work even if scan/craft conflicts.
 				if err == nil || initial {
 					h.advancedCopy = c.AdvancedCopy

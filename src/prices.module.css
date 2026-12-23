@@ -60,3 +60,38 @@
   background: #0e261c;
   box-shadow: 0 0 8px #48da8d88;
 }
+
+.summary {
+  position: absolute;
+  top: 2vh;
+  left: 2vw;
+  background: #110e09f2;
+  color: #fff4db;
+  box-shadow: 0 4px 12px #000c;
+  border: 1px solid #8a6f45;
+  border-radius: 6px;
+  padding: 8px 12px;
+  min-width: 220px;
+  font-size: 13px;
+  pointer-events: none;
+  display: grid;
+  gap: 4px;
+}
+.summaryTitle {
+  font-weight: 700;
+  color: #f6d59b;
+  margin-bottom: 2px;
+}
+.summaryRow,
+.summaryTotal {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.summaryTotal {
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+  padding-top: 4px;
+  margin-top: 2px;
+  font-weight: 700;
+  color: #a7ffd3;
+}

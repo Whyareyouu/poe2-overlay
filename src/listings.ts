@@ -103,9 +103,10 @@ const propertyId: Record<string, string> = {
   "Critical Hit Chance": "crit",
   Quality: "quality",
 };
-function stats(item: TradeItem) {
+export function extractListingStats(item: TradeItem) {
   const values = new Map<string, number>();
   const lines: string[] = [];
+  const lineKeys: (string | null)[] = [];
   const damage: string[] = [];
   const tiers = new Map<number, string[]>();
   const modsForTotals: Filter[] = [];
@@ -128,6 +129,7 @@ function stats(item: TradeItem) {
     if (name.endsWith(" Damage") || name === "Attacks per Second")
       damage.push(name + ": " + raw);
     lines.push(name + " · " + raw);
+    lineKeys.push(propertyId[name] ?? null);
   }
   // Trade's extended DPS can include projected quality. Compare the actual
   // ranges on both sides, falling back to extended for incomplete listings.
@@ -182,10 +184,40 @@ function stats(item: TradeItem) {
     if (f.affixKey && f.min != null) values.set(f.affixKey, f.min);
     if (f.tiers?.length) tiers.set(lines.length, f.tiers);
     lines.push(f.label);
+    lineKeys.push(f.affixKey ?? f.id ?? null);
   }
   for (const f of totals(modsForTotals, { localEs: values.has("es") }))
     values.set(f.id, f.min!);
-  return { values, lines, tiers };
+  return { values, lines, lineKeys, tiers };
+}
+
+export type LineDiff = {
+  /** Listing value minus your item's value (positive = listing is higher). */
+  delta: number;
+  /** False when lower might be better ("reduced", "less", "taken", "Requirements"). */
+  clear: boolean;
+};
+
+function commonUniqueLines(
+  offers: Array<{ lines: string[] }>,
+  item: Parsed,
+): Set<string> {
+  if (item.rarity !== "Unique" || offers.length < 3) return new Set();
+  const first = offers[0]!.lines;
+  const rest = offers.slice(1).map((o) => new Set(o.lines));
+  const nonRolling = new Set(
+    item.filters
+      .filter((f) => f.group === "stat" && f.roll == null)
+      .map((f) => f.label),
+  );
+  return new Set(
+    first.filter(
+      (line) =>
+        !line.includes(" · ") &&
+        rest.every((s) => s.has(line)) &&
+        (!nonRolling.size || nonRolling.has(line)),
+    ),
+  );
 }
 
 function median(sorted: number[]) {
@@ -218,6 +250,13 @@ export function compare(
       : [];
   });
   const combined = rows.filter((f) => f.enabled && f.sumIds);
+  const myValues = new Map<string, number>();
+  for (const f of item.filters) {
+    if (f.min != null && Number.isFinite(f.min)) {
+      if (f.affixKey) myValues.set(f.affixKey, f.min);
+      if (f.id) myValues.set(f.id, f.min);
+    }
+  }
   const now = result.at > 1e11 ? result.at : Date.now();
   const offers = [];
   for (const entry of result.listings) {
@@ -230,7 +269,7 @@ export function compare(
       !entry.item
     )
       continue;
-    const { values, lines, tiers } = stats(entry.item);
+    const { values, lines, lineKeys, tiers } = extractListingStats(entry.item);
     // Prefer the summed line or weighted group sum. A Trade hash can still
     // identify a modifier when the listing description differs locally.
     const valueFor = (f: Filter) => {
@@ -288,6 +327,20 @@ export function compare(
       ? Date.parse(entry.listing.indexed)
       : NaN;
     const stale = Number.isFinite(indexedTs) && now - indexedTs > STALE_MS;
+    const lineDiffs = new Map<number, LineDiff>();
+    for (let li = 0; li < lines.length; li++) {
+      const k = lineKeys[li];
+      if (!k) continue;
+      const mine = myValues.get(k);
+      const theirs = values.get(k);
+      if (mine == null || theirs == null) continue;
+      const delta = Math.round((theirs - mine) * 100) / 100;
+      const clear =
+        mine >= 0 &&
+        theirs >= 0 &&
+        !/\b(reduced|less|taken|requirements?)\b/i.test(lines[li]!);
+      lineDiffs.set(li, { delta, clear });
+    }
     offers.push({
       price,
       delta,
@@ -297,6 +350,7 @@ export function compare(
       excluded,
       stale,
       lines,
+      lineDiffs,
       tiers,
       quality: values.get("quality"),
       ilvl: typeof entry.item.ilvl === "number" ? entry.item.ilvl : undefined,
@@ -386,6 +440,7 @@ export function compare(
     : undefined;
   return {
     offers,
+    commonLines: commonUniqueLines(offers, item),
     estimate,
     targetCount: targets.length,
     total: result.total,

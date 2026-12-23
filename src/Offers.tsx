@@ -19,9 +19,13 @@ function elapsed(indexed?: string) {
 
 export function Offers({
   offers,
+  commonLines,
   targetCount,
   closest,
-}: Pick<Comparison, "offers" | "targetCount"> & { closest?: boolean }) {
+}: Pick<Comparison, "offers" | "targetCount"> & {
+  commonLines?: Set<string>;
+  closest?: boolean;
+}) {
   const [open, select] = useState(-1);
   if (!offers.length)
     return (
@@ -57,6 +61,7 @@ export function Offers({
             account,
             indexed,
             lines,
+            lineDiffs,
             tiers,
             name,
             matched,
@@ -112,12 +117,37 @@ export function Offers({
                   {excluded && (
                     <div className={s.excluded}>Вне расчёта · {excluded}</div>
                   )}
-                  {lines.map((l, j) => (
-                    <div key={j} className={s.modLine}>
-                      {tiers.has(j) && <Tiers labels={tiers.get(j)!} />}
-                      {l}
-                    </div>
-                  ))}
+                  {lines.map((l, j) => {
+                    const diff = lineDiffs?.get(j);
+                    const isCommon = commonLines?.has(l) ?? false;
+                    return (
+                      <div
+                        key={j}
+                        className={
+                          isCommon
+                            ? `${s.modLine} ${s.commonLine}`
+                            : s.modLine
+                        }
+                      >
+                        {tiers.has(j) && <Tiers labels={tiers.get(j)!} />}
+                        <span>{l}</span>
+                        {diff && diff.delta !== 0 && (
+                          <span
+                            className={
+                              !diff.clear
+                                ? s.diffNeutral
+                                : diff.delta > 0
+                                  ? s.diffUp
+                                  : s.diffDown
+                            }
+                            title="Отличие от вашей вещи"
+                          >
+                            {diff.delta > 0 ? `+${diff.delta}` : diff.delta}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>

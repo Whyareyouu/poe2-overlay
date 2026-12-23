@@ -2502,6 +2502,139 @@ async function scanVendor(
   return { title: "Nameless Seer", hits };
 }
 
+async function scanStashAndInventory(
+  cv: CV,
+  frame: Mat,
+  gray: Mat,
+  dir: string,
+  ref: References,
+  view: GameView,
+  pointer?: Point,
+): Promise<ScanResult> {
+  const inv = locateInventoryPanel(cv, gray, dir);
+  const hits: Hit[] = [];
+  let occluded = 0;
+
+  const markZone = (
+    list: Hit[],
+    zone: "stash" | "inventory",
+  ): Hit[] =>
+    list.map((h) => ({
+      ...h,
+      zone,
+      unique: h.name ? !!ref.byName.get(h.name)?.unique : false,
+    }));
+
+  // 1. Right-side 12x5 inventory grid inside InventoryPanel (when open).
+  if (inv) {
+    const invCols = 12;
+    const invRows = 5;
+    const invW = invCols * cell;
+    const invH = invRows * cell;
+    const invLeft = Math.max(
+      0,
+      Math.min(
+        frame.cols - invW,
+        inv.panel.x + Math.round((inv.panel.w - invW) / 2),
+      ),
+    );
+    const invTop = Math.max(
+      0,
+      Math.min(
+        frame.rows - invH - 8,
+        inv.panel.y + Math.round(inv.panel.h * 0.54),
+      ),
+    );
+    const invBounds = cellBox(invLeft, invTop, 0, 0, invCols, invRows, cell);
+    const invOccluders = detectGridOccluders(cv, gray, invBounds, dir);
+    const invRes = await scanGridInternal(
+      cv,
+      frame,
+      gray,
+      ref,
+      invLeft,
+      invTop,
+      invCols,
+      invRows,
+      {
+        uniqueOnly: false,
+        step: cell,
+        occluders: invOccluders,
+        pointer,
+        view,
+      },
+    );
+    hits.push(...markZone(invRes.hits, "inventory"));
+    occluded += invRes.occluded ?? 0;
+  }
+
+  // 2. Left-side stash tab grid (currency, omens, fragments, and uniques).
+  const stashLimitX = inv ? Math.max(0, inv.panel.x - 16) : Math.floor(frame.cols * 0.55);
+  if (stashLimitX >= cell * 4) {
+    const stashArea: Box = { x: 0, y: 0, w: stashLimitX, h: frame.rows };
+    const stashOccluders = detectGridOccluders(cv, gray, stashArea, dir);
+    const uniqueBoxes = findUniqueBoxes(
+      cv,
+      frame,
+      gray,
+      ref,
+      stashLimitX,
+      stashOccluders,
+    );
+    const stashGrid = locateVendorGrid(frame, gray, stashLimitX, uniqueBoxes);
+    if (stashGrid) {
+      const locked = new Set<string>();
+      for (const u of uniqueBoxes) {
+        const c = Math.round((u.x - stashGrid.left) / cell);
+        const r = Math.round((u.y - stashGrid.top) / cell);
+        if (
+          c >= 0 &&
+          r >= 0 &&
+          c + u.w <= stashGrid.cols &&
+          r + u.h <= stashGrid.rows
+        ) {
+          for (let dr = 0; dr < u.h; dr++) {
+            for (let dc = 0; dc < u.w; dc++) {
+              locked.add(`${c + dc},${r + dr}`);
+            }
+          }
+        }
+      }
+      const stashRes = await scanGridInternal(
+        cv,
+        frame,
+        gray,
+        ref,
+        stashGrid.left,
+        stashGrid.top,
+        stashGrid.cols,
+        stashGrid.rows,
+        {
+          uniqueOnly: false,
+          step: cell,
+          occluders: stashOccluders,
+          pointer,
+          view,
+          lockedUniques: locked,
+        },
+      );
+      hits.push(...markZone(stashRes.hits, "stash"));
+      occluded += stashRes.occluded ?? 0;
+    }
+  }
+
+  if (!hits.length) return { title: "", hits: [] };
+  const hasStash = hits.some((h) => h.zone === "stash");
+  const hasInv = hits.some((h) => h.zone === "inventory");
+  const title =
+    hasStash && hasInv
+      ? "Стеш и инвентарь"
+      : hasStash
+        ? "Вкладка стеша"
+        : "Инвентарь";
+  return { title, hits, occluded };
+}
+
 // ---------------------------------------------------------------------------
 // Main scan() entry point
 // ---------------------------------------------------------------------------
@@ -2521,6 +2654,10 @@ export async function scan(
 
   try {
     cv.cvtColor(frame, gray, cv.COLOR_RGBA2GRAY);
+
+    if (options.mode === "inventory") {
+      return await scanStashAndInventory(cv, frame, gray, dir, ref, view, pointer);
+    }
 
     const scanRewards = async (
       title: string,

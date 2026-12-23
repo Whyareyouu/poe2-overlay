@@ -1,0 +1,77 @@
+# Builds the PoE 2 craft catalog once for all users and publishes it to the "data" branch.
+# The desktop client polls active.json hourly and downloads the new snapshot only when its sha256 changes.
+name: Craft Catalog Data
+
+on:
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Force rebuild and publish even if patch version did not change
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: craft-catalog-data
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Prepare data worktree
+        run: |
+          if git ls-remote --exit-code origin data; then
+            git fetch --depth=1 origin data
+            git worktree add published FETCH_HEAD
+          else
+            git worktree add --orphan -b data published
+          fi
+
+      - name: Fetch and build craft catalog
+        env:
+          FORCE: ${{ inputs.force }}
+        run: |
+          if [ "$FORCE" != "true" ]; then
+            npm run craft:catalog -- check || true
+          fi
+          npm run craft:catalog -- fetch
+          npm run craft:catalog -- build
+          npm run craft:catalog -- install
+
+      - name: Verify catalog tests
+        run: npx vitest run tests/craft-catalog.test.ts tests/craft-rules.test.ts
+
+      - name: Publish snapshot to data branch
+        run: |
+          SHA=$(node -e "const a = JSON.parse(require('fs').readFileSync('data/craft/active.json','utf8')); console.log(a.active.sha256);")
+          PATCH=$(node -e "const a = JSON.parse(require('fs').readFileSync('data/craft/active.json','utf8')); console.log(a.active.patch);")
+          cp data/craft/active.json published/active.json
+          cp "data/craft/${SHA}.json.gz" "published/${SHA}.json.gz"
+          cd published
+          git add active.json "${SHA}.json.gz"
+          git diff --cached --quiet && echo "No catalog changes." && exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Craft catalog: ${PATCH} (${SHA:0:8})"
+          for i in 1 2 3 4 5; do
+            git push origin HEAD:data && exit 0
+            sleep 5
+            git fetch origin data
+            git rebase FETCH_HEAD
+          done
+          exit 1

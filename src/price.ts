@@ -1,9 +1,16 @@
+export type ExchangeQuote = {
+  Price: number;
+  Volume: number;
+  Hour: number;
+};
 export type Book = {
   League: string;
   Leagues: string[];
   Rates: Record<string, number>;
   Prices: Record<string, number>;
   UniqueCategories?: Record<string, string>;
+  ExchangePrices?: Record<string, ExchangeQuote>;
+  ExchangeSource?: string;
   Updated: number;
   Stale: boolean;
 };
@@ -117,4 +124,53 @@ export function uniqueQuote(
       : "Нижняя цена без учёта роллов";
   }
   return { label, value: book.Prices[key] * item.count };
+}
+
+export type UnidentifiedUniqueOption = {
+  name: string;
+  price: number;
+};
+
+/**
+ * Returns all known Unique items sharing the given base type from the market book,
+ * sorted from most expensive to cheapest, along with min/max price bounds.
+ */
+export function unidentifiedUniques(
+  book: Book | undefined,
+  base: string,
+):
+  | {
+      candidates: UnidentifiedUniqueOption[];
+      min: number;
+      max: number;
+    }
+  | undefined {
+  if (!book || !base || !book.UniqueCategories) return;
+  const suffix = " " + normalizeKey(base);
+  const wantSpecial = /^(runemastered|runeforged) /i.test(base.trim());
+  const byName = new Map<string, number>();
+
+  for (const key of Object.keys(book.UniqueCategories)) {
+    const price = book.Prices[key];
+    if (typeof price !== "number" || !Number.isFinite(price) || price <= 0)
+      continue;
+    const norm = normalizeKey(key);
+    if (!norm.endsWith(suffix) || norm.length <= suffix.length) continue;
+    const name = key.slice(0, key.length - base.length - 1).trim();
+    if (!name) continue;
+    if (!wantSpecial && /\b(Runemastered|Runeforged)\b/i.test(name)) continue;
+    const prev = byName.get(name);
+    if (prev === undefined || price > prev) byName.set(name, price);
+  }
+
+  if (!byName.size) return;
+  const candidates = [...byName.entries()]
+    .map(([name, price]) => ({ name, price }))
+    .sort((a, b) => b.price - a.price || a.name.localeCompare(b.name));
+  const prices = candidates.map((c) => c.price);
+  return {
+    candidates,
+    min: Math.min(...prices),
+    max: Math.max(...prices),
+  };
 }

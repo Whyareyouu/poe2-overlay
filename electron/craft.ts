@@ -1,6 +1,7 @@
-import { ipcMain, utilityProcess, type BrowserWindow } from "electron";
+import { app, ipcMain, utilityProcess, type BrowserWindow } from "electron";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
+import { checkCraftCatalogUpdate } from "./craft-updater";
 import type { CraftRequest, CraftResponse } from "../src/craft/builder.mts";
 import {
   applyCommitStep,
@@ -145,8 +146,16 @@ export function registerCraft(
     return snap;
   }
 
+  const userCraftDir = join(app.getPath("userData"), "craft-data");
+  const bundledCraftDir = join(__dirname, "..", "data", "craft");
+
   function start() {
-    const task = utilityProcess.fork(join(__dirname, "craft-worker.cjs"));
+    const task = utilityProcess.fork(join(__dirname, "craft-worker.cjs"), [], {
+      env: {
+        ...process.env,
+        WL_CRAFT_DATA_DIR: userCraftDir,
+      },
+    });
     task.on("message", ({ id, result, error, progress: prog }) => {
       const callback = pending.get(id);
       if (prog) {
@@ -650,7 +659,27 @@ export function registerCraft(
     }
   });
 
+  async function pollCatalogUpdate() {
+    try {
+      const res = await checkCraftCatalogUpdate({
+        userCraftDir,
+        bundledCraftDir,
+      });
+      if (res.updated) {
+        console.info(`Craft catalog updated to patch ${res.patch} (${res.sha256?.slice(0, 8)})`);
+        worker?.postMessage({ reload: true });
+      }
+    } catch (e) {
+      console.warn("Craft catalog update check failed:", e);
+    }
+  }
+  void pollCatalogUpdate();
+  const catalogUpdateTimer = setInterval(() => {
+    void pollCatalogUpdate();
+  }, 60 * 60 * 1000);
+
   window.once("closed", () => {
+    clearInterval(catalogUpdateTimer);
     ipcMain.removeHandler("craft");
     ipcMain.removeHandler("craft-session");
     worker?.kill();

@@ -107,6 +107,7 @@ export type References = {
 export type ScanOptions = {
   pointer?: Point;
   knownNames?: string[];
+  mode?: "rewards" | "inventory";
 };
 
 export type ScanResult = {

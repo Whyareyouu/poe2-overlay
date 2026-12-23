@@ -31,7 +31,16 @@ import { Offers } from "./Offers";
 import { Price } from "./Currency";
 import { Tiers } from "./Tiers";
 import { editFilter } from "./totals";
-import { age, itemQuote, money, uniqueQuote } from "./price";
+import { age, itemQuote, money, unidentifiedUniques, uniqueQuote } from "./price";
+import { askFromFilters, coversAsk, siftTradeResult, type SearchAsk } from "./sift";
+import {
+  applyHabits,
+  habitKey,
+  learnHabits,
+  loadHabits,
+  saveHabits,
+} from "./habits";
+import { nonGearGuides } from "./craft/nongear.mts";
 import type { Panel } from "./model";
 import s from "./card.module.css";
 const colors: Record<string, string> = {
@@ -385,9 +394,18 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
     (item.rarity === "Gem" &&
       !item.base.startsWith("Uncut ") &&
       item.filters.some((f) => f.id === "gem_level"));
+  const itemClass =
+    item.filters.find((f) => f.id === "category")?.option || item.base;
   const [broad, setBroad] = useState(false);
+  const baseAutoRows = useRef<Filter[]>(
+    auto ? similar(item.filters, false) : item.filters,
+  );
+  const initialHabits = useRef(loadHabits());
+  const habitRecorded = useRef(false);
   const [rows, set] = useState(() =>
-    auto ? similar(item.filters, broad) : item.filters,
+    auto
+      ? applyHabits(itemClass, baseAutoRows.current, initialHabits.current)
+      : item.filters,
   );
   const [custom, setCustom] = useState(false);
   const [autoBroadened, setAutoBroadened] = useState(false);
@@ -401,11 +419,36 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
   const dropped = submitted?.automatic
     ? rows.findIndex((f, i) => !f.enabled && submitted.filters[i].enabled)
     : -1;
-  const [result, receive] = useState<TradeResult>();
+  const [fetched, setFetched] = useState<{
+    result: TradeResult;
+    ask: SearchAsk;
+  }>();
   const [loading, pending] = useState(false);
   const [error, warn] = useState("");
   const league = p.book?.League || p.settings.league;
   const tradeStatus = p.settings.tradeStatus;
+  const craftTips = nonGearGuides(item);
+  const unidUniques =
+    item.rarity === "Unique" && !item.identified
+      ? unidentifiedUniques(p.book, item.base)
+      : undefined;
+
+  function recordHabits(nextRows: Filter[]) {
+    if (!auto) return;
+    const switches = nextRows.flatMap((f, i) => {
+      if (f.group !== "stat" && f.group !== "equipment_filters") return [];
+      const base = baseAutoRows.current[i]?.enabled ?? false;
+      return [{ key: habitKey(itemClass, f), base, now: f.enabled }];
+    });
+    const updated = learnHabits(
+      initialHabits.current,
+      switches,
+      habitRecorded.current,
+    );
+    habitRecorded.current = true;
+    saveHabits(updated);
+  }
+
   useEffect(() => {
     if (!league || !submitted) return;
     let active = true;
@@ -416,16 +459,18 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
         league,
         tradeQuery(filters, tradeStatus),
       );
+    const store = (data: TradeResult, usedFilters: Filter[]) =>
+      setFetched({ result: data, ask: askFromFilters(league, usedFilters) });
     async function run({ filters, automatic }: NonNullable<typeof submitted>) {
       try {
         const data = await search(filters);
         if (!active) return;
-        if (!automatic) return receive(data);
+        if (!automatic) return store(data, filters);
         // A non-empty Trade page can still fail local sum checks. Currency
         // rates arriving late must never trigger another Trade request.
         const first = compare(data, item, filters);
         if (first.offers.some((o) => o.matched === first.targetCount))
-          return receive(data);
+          return store(data, filters);
         let baseFilters = filters;
         let baseData = data;
         let baseCmp = first;
@@ -443,7 +488,7 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
               setAutoBroadened(true);
               set(soft);
               setCustom(true);
-              return receive(softData);
+              return store(softData, soft);
             }
             baseFilters = soft;
             baseData = softData;
@@ -459,9 +504,9 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
             set(baseFilters);
             setCustom(true);
           }
-          return receive(baseData);
+          return store(baseData, baseFilters);
         }
-        if (baseCmp.offers.length) receive(baseData);
+        if (baseCmp.offers.length) store(baseData, baseFilters);
         let expanded: TradeResult;
         try {
           expanded = await search(fallback);
@@ -480,7 +525,7 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
         }
         set(fallback);
         setCustom(true);
-        receive(expanded);
+        store(expanded, fallback);
       } catch (e) {
         if (active) warn((e as Error).message.replace(/^.*Error: /, ""));
       } finally {
@@ -492,12 +537,23 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
       active = false;
     };
   }, [submitted, league, p.revision, tradeStatus]);
+
+  const currentAsk = league ? askFromFilters(league, rows) : null;
+  const localSiftActive = !!(
+    fetched &&
+    currentAsk &&
+    coversAsk(fetched.ask, currentAsk)
+  );
+  const result = localSiftActive
+    ? siftTradeResult(fetched!.result, fetched!.ask, currentAsk!)
+    : undefined;
+
   function changeRows(next: Filter[]) {
     set(next);
+    recordHabits(next);
     setAutoBroadened(false);
     submit(null);
     pending(false);
-    receive(undefined);
     warn("");
   }
   const comparison =
@@ -549,7 +605,9 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
               ? " · Поиск расширен"
               : autoBroadened
                 ? " · Допуск −10%"
-                : " · Свой выбор")}
+                : localSiftActive && !submitted
+                  ? " · Фильтр локально"
+                  : " · Свой выбор")}
         </span>
         {["Normal", "Magic", "Rare"].includes(item.rarity) && (
           <button
@@ -599,18 +657,66 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
           )}
         </Properties>
       </article>
+      {unidUniques && (
+        <section className={s.unidBox} aria-label="Возможные уникальные предметы">
+          <div className={s.unidHead}>
+            <strong>Неопознанный уник · {item.base}</strong>
+            <span>
+              {unidUniques.candidates.length === 1 ? (
+                <Price
+                  price={money(unidUniques.max, p.settings.currency, p.book)}
+                />
+              ) : (
+                <>
+                  <Price
+                    price={money(unidUniques.min, p.settings.currency, p.book)}
+                  />{" "}
+                  –{" "}
+                  <Price
+                    price={money(unidUniques.max, p.settings.currency, p.book)}
+                  />
+                </>
+              )}
+            </span>
+          </div>
+          <ul className={s.unidList}>
+            {unidUniques.candidates.map((u) => (
+              <li key={u.name}>
+                <span>{u.name}</span>
+                <Price price={money(u.price, p.settings.currency, p.book)} />
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {craftTips.length > 0 && (
+        <details className={s.craftTips}>
+          <summary>Подсказки по улучшению ({craftTips.length})</summary>
+          <ul>
+            {craftTips.map((tip) => (
+              <li key={tip.id} className={tip.blocked ? s.tipBlocked : undefined}>
+                <strong>{tip.title}</strong>
+                {tip.risk === "high" && <span className={s.tipRisk}>риск</span>}
+                {tip.blocked && <span className={s.tipDone}> · {tip.blocked}</span>}
+                <div>{tip.summary}</div>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       <Valuation
         item={item}
         p={p}
         comparison={comparison}
         loading={loading}
-        modified={auto && !submitted}
+        modified={auto && !submitted && !localSiftActive}
         widened={dropped >= 0}
       />
       {comparison && (
         <Offers
           key={result?.at}
           offers={comparison.offers}
+          commonLines={comparison.commonLines}
           targetCount={comparison.targetCount}
           closest={submitted?.automatic}
         />
@@ -653,11 +759,16 @@ function Details({ item, p }: { item: Parsed; p: Panel }) {
           disabled={loading || !league || !rows.some((x) => x.enabled)}
           onClick={() => {
             warn("");
-            receive(undefined);
+            setFetched(undefined);
             submit({ filters: rows, automatic: false });
           }}
         >
-          <Search size={16} /> {loading ? "Ищу аналоги…" : "Найти аналоги"}
+          <Search size={16} />{" "}
+          {loading
+            ? "Ищу аналоги…"
+            : localSiftActive && !submitted
+              ? "Обновить на Trade"
+              : "Найти аналоги"}
         </button>
         <button
           disabled={!league || !rows.some((x) => x.enabled)}

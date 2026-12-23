@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import { loadCatalog } from "./store.mts";
@@ -9,7 +10,19 @@ import { createBuilder } from "./builder.mts";
 // - Dedicated compute Worker thread runs heavy `plan` / `odds` jobs and checks
 //   `Atomics.load(cancelView, 0) === id` in nanoseconds — unblocking cancellation and UI interactivity!
 
-const catalogDir = join(__dirname, "..", "data", "craft");
+const bundledCatalogDir = join(__dirname, "..", "data", "craft");
+const userCatalogDir = process.env.WL_CRAFT_DATA_DIR || "";
+
+function loadBestCatalog() {
+  if (userCatalogDir && existsSync(join(userCatalogDir, "active.json"))) {
+    try {
+      return loadCatalog(userCatalogDir);
+    } catch (err) {
+      console.warn("User craft catalog failed to load, falling back to bundled:", err);
+    }
+  }
+  return loadCatalog(bundledCatalogDir);
+}
 
 if (!isMainThread && parentPort) {
   const cancelView = new Int32Array(workerData.cancelBuf as SharedArrayBuffer);
@@ -21,7 +34,7 @@ if (!isMainThread && parentPort) {
       return;
     }
     try {
-      run ??= createBuilder(loadCatalog(catalogDir));
+      run ??= createBuilder(loadBestCatalog());
       const result = run(request, {
         shouldCancel: () => Atomics.load(cancelView, 0) === id,
         onProgress: (stage, done, total) => {
@@ -70,6 +83,14 @@ if (!isMainThread && parentPort) {
   };
 
   process.parentPort.on("message", ({ data }) => {
+    if (data && data.reload) {
+      fastRun = undefined;
+      if (computeWorker) {
+        void computeWorker.terminate();
+        computeWorker = undefined;
+      }
+      return;
+    }
     if (data && typeof data.cancel === "number") {
       cancelled.add(data.cancel);
       Atomics.store(cancelView, 0, data.cancel);
@@ -91,7 +112,7 @@ if (!isMainThread && parentPort) {
       }
     }
     try {
-      fastRun ??= createBuilder(loadCatalog(catalogDir));
+      fastRun ??= createBuilder(loadBestCatalog());
       const result = fastRun(request, {
         shouldCancel: () =>
           cancelled.has(id) || Atomics.load(cancelView, 0) === id,

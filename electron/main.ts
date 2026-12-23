@@ -330,7 +330,7 @@ function ensureScanner() {
   return task;
 }
 
-function runScan(image: string, b: Bounds) {
+function runScan(image: string, b: Bounds, mode: "rewards" | "inventory" = "rewards") {
   const id = revision;
   const task = ensureScanner();
   activeScan = { id, bounds: b };
@@ -355,6 +355,7 @@ function runScan(image: string, b: Bounds) {
     image,
     pointer,
     knownNames,
+    mode,
   });
 }
 let apiKey = "";
@@ -387,7 +388,9 @@ function evaluate(text: string, b: Bounds) {
           );
       });
 }
-const trade = new TradeClient();
+const trade = new TradeClient(
+  path.join(app.getPath("userData"), "trade-limits.json"),
+);
 function launch() {
   const filename = path.join(app.getPath("userData"), "config.json");
   let cipher = "";
@@ -623,6 +626,7 @@ function launch() {
           hideCraftOverlay();
         }
         const scanId = data.scanId ?? 0;
+        const mode = data.mode === "inventory" ? "inventory" : "rewards";
         const b = data.bounds;
         const craftVisible = !!(
           craftOverlay &&
@@ -634,7 +638,7 @@ function launch() {
           .catch(() => undefined)
           .finally(() => {
             setTimeout(() => {
-              void go.call("capture", { scanId, bounds: b }).catch((e) => {
+              void go.call("capture", { scanId, mode, bounds: b }).catch((e) => {
                 restoreCraftAfterScan();
                 message(String(e), b);
               });
@@ -703,7 +707,11 @@ function launch() {
       if (kind === "item" && data.text && data.bounds)
         evaluate(data.text, data.bounds);
       if (kind === "scan" && data.image && data.bounds)
-        runScan(data.image, data.bounds);
+        runScan(
+          data.image,
+          data.bounds,
+          data.mode === "inventory" ? "inventory" : "rewards",
+        );
     },
     warn,
   );

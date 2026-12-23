@@ -30,16 +30,28 @@ type Book struct {
 	Leagues          []string
 	Rates            map[string]float64
 	Prices           map[string]float64
-	UniqueCategories map[string]string `json:",omitempty"`
+	UniqueCategories map[string]string        `json:",omitempty"`
+	ExchangePrices   map[string]ExchangeQuote `json:",omitempty"`
+	ExchangeSource   string                   `json:",omitempty"`
 	Updated          int64
 	Stale            bool
 }
 type Store struct {
-	db     *sql.DB
-	api    string
-	client http.Client
-	lock   sync.Mutex
-	retry  time.Time
+	db            *sql.DB
+	api           string
+	exchangeAPI   string
+	client        http.Client
+	lock          sync.Mutex
+	retry         time.Time
+	exchangeRetry time.Time
+	nowFn         func() time.Time
+}
+
+func (s *Store) now() time.Time {
+	if s.nowFn != nil {
+		return s.nowFn()
+	}
+	return time.Now()
 }
 
 func Open(file string) (*Store, error) {
@@ -53,7 +65,12 @@ func Open(file string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	store := &Store{db: db, api: "https://api.poe2scout.com/poe2/Leagues", client: http.Client{Timeout: 12 * time.Second}}
+	store := &Store{
+		db:          db,
+		api:         "https://api.poe2scout.com/poe2/Leagues",
+		exchangeAPI: exchangeURL,
+		client:      http.Client{Timeout: 12 * time.Second},
+	}
 	if err = store.migrateCraft(); err != nil {
 		db.Close()
 		return nil, err
@@ -128,11 +145,34 @@ func (s *Store) Refresh(ctx context.Context, selected string) (*Book, error) {
 	}
 	b, err := s.fetch(ctx, selected)
 	if err != nil {
+		// Fallback to GGG Currency Exchange if Scout is unavailable.
+		if cx, cxErr := s.fetchExchange(ctx, selected); cxErr == nil && cx != nil && cx.Rates["divine"] > 0 && cx.Rates["chaos"] > 0 {
+			fb := &Book{
+				League:           cx.League,
+				Leagues:          cx.Leagues,
+				Rates:            cx.Rates,
+				Prices:           map[string]float64{},
+				UniqueCategories: map[string]string{},
+				ExchangeSource:   "ggg",
+				Updated:          cx.Updated,
+			}
+			applyExchangeToBook(fb, cx)
+			_ = s.save("book/"+fb.League, fb)
+			if selected == "" {
+				_ = s.save("book/", fb)
+			}
+			return fb, nil
+		}
 		if cached := s.Cached(selected); cached != nil {
 			cached.Stale = true
 			return cached, nil
 		}
 		return nil, err
+	}
+	if cx, cxErr := s.fetchExchange(ctx, b.League); cxErr == nil && cx != nil {
+		applyExchangeToBook(b, cx)
+	} else {
+		b.ExchangeSource = "scout"
 	}
 	if err = s.save("book/"+b.League, b); err != nil {
 		return nil, err

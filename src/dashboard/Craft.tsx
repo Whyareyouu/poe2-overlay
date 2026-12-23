@@ -30,6 +30,8 @@ import { CraftHistoryTab } from "./CraftHistoryTab";
 import type { CraftResponse, Inspection } from "../craft/builder.mts";
 import type { Condition, Objective } from "../craft/objective.mts";
 import type { ItemState } from "../craft/rules.mts";
+import { THEME_LABELS, type BuildTheme } from "../craft/value.mts";
+import type { InlineAnswer } from "../craft/change.mts";
 import type { CraftSessionSnapshot } from "../model";
 import "./craft.css";
 
@@ -528,12 +530,62 @@ function Builder({ catalog }: { catalog: Catalog }) {
       });
   };
 
+  const [theme, setTheme] = useState<BuildTheme | undefined>();
+  const [inlineNotice, setInlineNotice] = useState<{
+    modId: string;
+    answer: InlineAnswer;
+  } | null>(null);
+
+  async function askInlineEdit(
+    modId: string,
+    ask: "remove" | "replace" | "value",
+  ) {
+    try {
+      const res = await window.lens.craft({
+        kind: "inline-edit",
+        item,
+        modId,
+        ask,
+      });
+      if (res.kind !== "inline-edit") return;
+      if (!res.answer.ok || ask === "value") {
+        setInlineNotice({ modId, answer: res.answer });
+        return;
+      }
+      setInlineNotice({ modId, answer: res.answer });
+      if (ask === "remove") {
+        const applied = await window.lens.craft({
+          kind: "apply-card-edit",
+          item,
+          removeModIds: [modId],
+          addModIds: [],
+        });
+        if (applied.kind === "apply-card-edit") {
+          set({ item, goal: applied.goal });
+        }
+      } else if (ask === "replace") {
+        const applied = await window.lens.craft({
+          kind: "apply-card-edit",
+          item,
+          removeModIds: [modId],
+          addModIds: [],
+        });
+        if (applied.kind === "apply-card-edit") {
+          set({ item, goal: applied.goal });
+          setCondEdit({ group: applied.goal.length });
+        }
+      }
+    } catch (e) {
+      warn(errorText(e));
+    }
+  }
+
   useEffect(() => {
     let active = true;
     warn("");
     const timer = setTimeout(() => {
       window.lens
-        .craft({ kind: "inspect", item, goal })
+        .craft({ kind: "inspect", item, goal, ...(theme ? { theme } : {}) })
         .then((view) => {
           if (active && view.kind === "inspect")
             show({ state: localState, view });
@@ -546,7 +598,7 @@ function Builder({ catalog }: { catalog: Catalog }) {
       active = false;
       clearTimeout(timer);
     };
-  }, [localState, attempt]);
+  }, [localState, attempt, theme]);
 
   const view =
     reply?.state.item.baseId === item.baseId ? reply.view : undefined;
@@ -1097,7 +1149,7 @@ function Builder({ catalog }: { catalog: Catalog }) {
                       i < item.affixes.length ? item.affixes[i] : undefined;
                     return (
                       <div className="wl-affix-row" key={i}>
-                        <div className="row">
+                    <div className="row">
                           <div className="grow">
                             <span
                               className={
@@ -1114,10 +1166,45 @@ function Builder({ catalog }: { catalog: Catalog }) {
                               {a.values?.length
                                 ? " · " + rolls(a, a.values)
                                 : ""}
+                              {"origin" in a && a.origin && a.origin.kind !== "normal" && (
+                                <span
+                                  className="wl-origin-pill"
+                                  title={a.origin.detail}
+                                >
+                                  {a.origin.badge}
+                                </span>
+                              )}
                             </small>
                           </div>
                           {rawAffix && (
                             <div className="wl-affix-actions row small">
+                              <button
+                                type="button"
+                                className="plain tiny"
+                                disabled={!ready}
+                                title="Пометить в цели как нежелательный (убрать крафтом)"
+                                onClick={() => void askInlineEdit(a.modId, "remove")}
+                              >
+                                Снять
+                              </button>
+                              <button
+                                type="button"
+                                className="plain tiny"
+                                disabled={!ready}
+                                title="Заменить этот мод на другой и подобрать маршрут"
+                                onClick={() => void askInlineEdit(a.modId, "replace")}
+                              >
+                                Заменить
+                              </button>
+                              <button
+                                type="button"
+                                className="plain tiny"
+                                disabled={!ready}
+                                title="Как изменить числовой ролл этого мода"
+                                onClick={() => void askInlineEdit(a.modId, "value")}
+                              >
+                                Ролл
+                              </button>
                               <button
                                 type="button"
                                 className={
@@ -1168,6 +1255,32 @@ function Builder({ catalog }: { catalog: Catalog }) {
                             </div>
                           )}
                         </div>
+                        {inlineNotice?.modId === a.modId && (
+                          <div className="wl-inline-note">
+                            <div className="row">
+                              <strong className="grow">
+                                {inlineNotice.answer.title}
+                              </strong>
+                              <button
+                                type="button"
+                                className="plain"
+                                onClick={() => setInlineNotice(null)}
+                              >
+                                <X size={12} />
+                              </button>
+                            </div>
+                            <div className="small muted">
+                              {inlineNotice.answer.text}
+                            </div>
+                            {inlineNotice.answer.suggestions.length > 0 && (
+                              <ul className="wl-inline-sugg">
+                                {inlineNotice.answer.suggestions.map((sg, k) => (
+                                  <li key={k}>{sg}</li>
+                                ))}
+                              </ul>
+                            )}
+                          </div>
+                        )}
                       </div>
                     );
                   })}
@@ -1248,6 +1361,51 @@ function Builder({ catalog }: { catalog: Catalog }) {
                       ))}
                     </dl>
                   )}
+
+                  {ready && view?.rating && (
+                    <div className="wl-rating-box">
+                      <div className="row wrap">
+                        <strong className={`wl-rating-badge ${view.rating.label}`}>
+                          {view.rating.labelText}
+                        </strong>
+                        <span className="small muted grow">
+                          {view.rating.summary}
+                        </span>
+                      </div>
+                      {view.rating.themes.length > 1 && (
+                        <div className="wl-chip-wrap" style={{ marginTop: 6 }}>
+                          {view.rating.themes.map((t) => (
+                            <button
+                              key={t}
+                              type="button"
+                              className={
+                                "wl-strat-pill" +
+                                (view.rating!.theme === t ? " active" : "")
+                              }
+                              onClick={() => setTheme(t)}
+                            >
+                              {THEME_LABELS[t]}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {ready && view?.clues && view.clues.length > 0 && (
+                    <details className="wl-clues-box">
+                      <summary className="small muted">
+                        Как сделана вещь ({view.clues.length})
+                      </summary>
+                      <ul className="wl-clues-list">
+                        {view.clues.map((c, idx) => (
+                          <li key={idx}>
+                            <strong>{c.title}</strong> — {c.text}
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
                 </div>
               </details>
             </section>
@@ -1277,6 +1435,25 @@ function Builder({ catalog }: { catalog: Catalog }) {
                   </button>
                 )}
               </div>
+
+              {ready && view?.proposals && view.proposals.length > 0 && (
+                <div className="wl-proposals">
+                  <div className="tiny muted">Авто-подбор цели:</div>
+                  <div className="wl-chip-wrap">
+                    {view.proposals.map((prop) => (
+                      <button
+                        key={prop.id}
+                        type="button"
+                        className="btn flat wl-sm-btn"
+                        title={`${prop.about}\n${prop.targetLabels.join(" · ")}`}
+                        onClick={() => set({ item, goal: prop.goal })}
+                      >
+                        <Sparkles size={13} /> {prop.name} ({prop.targetModIds.length})
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {goal.length > 0 && (
                 <div className="wl-goal-list">

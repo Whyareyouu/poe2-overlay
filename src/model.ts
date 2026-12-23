@@ -11,6 +11,7 @@ export const defaults = {
   item: "Alt+E",
   advancedCopy: true,
   scan: "Alt+R",
+  inventory: "Alt+I",
   craft: "Alt+C",
   league: "",
   currency: "Auto",
@@ -33,6 +34,8 @@ export type Hit = {
   mark?: "!" | "?" | "<";
   note?: string;
   uncertainCount?: boolean;
+  zone?: "stash" | "inventory";
+  unique?: boolean;
 };
 export type Panel = {
   openSettings?: boolean;

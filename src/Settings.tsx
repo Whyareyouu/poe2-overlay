@@ -190,6 +190,12 @@ export function Settings({
                 onChange={(scan) => patch({ scan })}
               />
               <Hotkey
+                label="Стеш и инвентарь"
+                description="Оценивает открытую вкладку стеша и инвентарь с итоговой суммой."
+                value={draft.inventory}
+                onChange={(inventory) => patch({ inventory })}
+              />
+              <Hotkey
                 label="Обновление крафта"
                 description="Копирует вещь под курсором в активную сессию Item Craft Helper."
                 value={draft.craft}

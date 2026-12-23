@@ -37,6 +37,7 @@ func TestBook(t *testing.T) {
 	}
 	defer s.Close()
 	s.api = server.URL + "/api"
+	s.exchangeAPI = ""
 	b, e := s.Refresh(t.Context(), "")
 	if e != nil || b.Prices["Hat"] != 20 || b.Prices["Hat Runemastered Mask"] != 180 || b.Prices["Ring"] != 50 || b.Prices["Orb"] != .5 || b.Prices["Omen"] != 15 || b.League != "Temp" || b.Stale {
 		t.Fatal(e, b)
@@ -92,5 +93,55 @@ func TestLive(t *testing.T) {
 	t.Log(standard.League, len(standard.Prices), standard.Rates)
 	if standard.League != "Standard" || standard.Prices["Divine Orb"] == 0 {
 		t.Fatal("missing Standard rates")
+	}
+}
+
+func TestExchangeMergeAndFallback(t *testing.T) {
+	now := time.Unix(1766403600, 0) // aligned hour + grace
+	h1 := ((now.Unix()-exchangeGraceSec)/exchangeHour)*exchangeHour - exchangeHour
+	h2 := h1 - exchangeHour
+	cxServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case fmt.Sprintf("/%d", h1):
+			fmt.Fprintf(w, `{"next_change_id":%d,"markets":[
+				{"league":"Temp","market_pair":["Metadata/Items/Currency/CurrencyModValues","Metadata/Items/Currency/CurrencyAddModToRare"],"volume_traded":{"Metadata/Items/Currency/CurrencyModValues":50,"Metadata/Items/Currency/CurrencyAddModToRare":12500}},
+				{"league":"Temp","market_pair":["Metadata/Items/Currency/CurrencyRerollRare","Metadata/Items/Currency/CurrencyAddModToRare"],"volume_traded":{"Metadata/Items/Currency/CurrencyRerollRare":40,"Metadata/Items/Currency/CurrencyAddModToRare":480}},
+				{"league":"Temp","market_pair":["Metadata/Items/Currency/CurrencyRemoveMod","Metadata/Items/Currency/CurrencyAddModToRare"],"volume_traded":{"Metadata/Items/Currency/CurrencyRemoveMod":5,"Metadata/Items/Currency/CurrencyAddModToRare":100}}
+			]}`, h1+exchangeHour)
+		case fmt.Sprintf("/%d", h2):
+			fmt.Fprintf(w, `{"next_change_id":%d,"markets":[
+				{"league":"Temp","market_pair":["Metadata/Items/Currency/CurrencyRemoveMod","Metadata/Items/Currency/CurrencyAddModToRare"],"volume_traded":{"Metadata/Items/Currency/CurrencyRemoveMod":35,"Metadata/Items/Currency/CurrencyAddModToRare":770}}
+			]}`, h1)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer cxServer.Close()
+
+	s, err := Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	s.api = "http://127.0.0.1:1/unreachable"
+	s.exchangeAPI = cxServer.URL + "/"
+	s.nowFn = func() time.Time { return now }
+
+	// Scout is unreachable -> should fall back to GGG Currency Exchange.
+	b, err := s.Refresh(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.ExchangeSource != "ggg" || b.League != "Temp" {
+		t.Fatalf("unexpected fallback book: %+v", b)
+	}
+	if b.Rates["divine"] != 250 || b.Rates["chaos"] != 12 {
+		t.Fatalf("unexpected rates: %+v", b.Rates)
+	}
+	if b.Prices["Orb of Annulment"] != 22 { // weighted median: 5@20 + 35@22 -> 22
+		t.Fatalf("unexpected annul price: %v", b.Prices["Orb of Annulment"])
+	}
+	if b.ExchangePrices["CurrencyRemoveMod"].Volume != 40 {
+		t.Fatalf("unexpected volume: %+v", b.ExchangePrices["CurrencyRemoveMod"])
 	}
 }

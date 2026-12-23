@@ -11,6 +11,7 @@ type Event = {
         image?: string;
         scanId?: number;
         active?: boolean;
+        mode?: string;
       }
     | false;
   error: string;

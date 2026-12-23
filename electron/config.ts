@@ -16,6 +16,7 @@ export function validate(data: Settings) {
     !["available", "securable", "online"].includes(data.tradeStatus) ||
     data.league.length > 120 ||
     data.scan.length > 40 ||
+    data.inventory.length > 40 ||
     data.item.length > 40 ||
     data.craft.length > 40
   )

@@ -8,6 +8,7 @@ type ScanRequest = {
   image: string;
   pointer?: { x: number; y: number };
   knownNames?: string[];
+  mode?: "rewards" | "inventory";
   shutdown?: boolean;
 };
 
@@ -23,14 +24,14 @@ process.parentPort.on("message", ({ data }: { data: ScanRequest }) => {
     });
     return;
   }
-  const { dir, settings, image, id, pointer, knownNames } = data;
+  const { dir, settings, image, id, pointer, knownNames, mode } = data;
   queue = queue.then(async () => {
     try {
       if (!ref || refDir !== dir) {
         ref = catalog(dir);
         refDir = dir;
       }
-      const opts: ScanOptions = { pointer, knownNames };
+      const opts: ScanOptions = { pointer, knownNames, mode };
       const result = await scan(
         Buffer.from(image, "base64"),
         dir,

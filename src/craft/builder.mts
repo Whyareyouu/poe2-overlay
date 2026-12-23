@@ -33,6 +33,14 @@ import {
   inferActualConsumables,
   proposeExpenses,
 } from "./session.mts";
+import {
+  proposeGoals,
+  rateItem,
+  type BuildTheme,
+} from "./value.mts";
+import { diagnoseReach } from "./reach.mts";
+import { itemCraftingClues, originOfAffix } from "./origin.mts";
+import { answerAffixEdit, buildObjectiveFromCardEdit } from "./change.mts";
 import type { loadCatalog } from "./store.mts";
 
 const request = z.discriminatedUnion("kind", [
@@ -46,6 +54,19 @@ const request = z.discriminatedUnion("kind", [
     kind: z.literal("inspect"),
     item: itemState,
     goal: objective,
+    theme: z.enum(["any", "phys", "ele", "attack", "spell", "minion"]).optional(),
+  }),
+  z.strictObject({
+    kind: z.literal("inline-edit"),
+    item: itemState,
+    modId: z.string().min(1),
+    ask: z.enum(["remove", "replace", "value"]),
+  }),
+  z.strictObject({
+    kind: z.literal("apply-card-edit"),
+    item: itemState,
+    removeModIds: z.array(z.string()).default([]),
+    addModIds: z.array(z.string()).default([]),
   }),
   z.strictObject({
     kind: z.literal("odds"),
@@ -138,6 +159,7 @@ function inspect(
   r: Rules,
   item: ItemState,
   goal: Extract<CraftRequest, { kind: "inspect" }>["goal"],
+  theme?: BuildTheme,
 ) {
   const result = calculateItem(r, item);
   const tiers = new Map(r.b.normal.map((t) => [t.modId, t.tierByLevel]));
@@ -176,6 +198,7 @@ function inspect(
   }
   const options = goalSources(r).map((t) => {
     const check = checkGoal(r, item, [t]);
+    const reach = diagnoseReach(r, item, t);
     const fractured = forcedFracture(r, t);
     const isCraft = crafted(t);
     const manualIssue = stateIssue(r, {
@@ -194,6 +217,8 @@ function inspect(
       fractured,
       canAdd: !r.corrupted.has(t.modId),
       manualIssue: manualIssue?.reason,
+      reachState: reach.state,
+      reachWhy: reach.why,
       issue:
         check.status === "blocked" || check.status === "unknown"
           ? check.reason
@@ -208,9 +233,14 @@ function inspect(
     )
     .map((a) => {
       const info = describe(a);
+      const origin = originOfAffix(r, a);
       return {
         ...info,
         values: a.values,
+        fractured: !!a.fractured,
+        desecrated: !!a.desecrated,
+        crafted: !!a.crafted,
+        origin,
         source:
           (a.fractured ? "Закреплено · " : "") +
           (a.crafted && !a.via ? "Crafted · " : "") +
@@ -221,11 +251,19 @@ function inspect(
     affixes.push({
       ...describe({ modId: item.corruption }),
       values: item.corruptionValues,
+      fractured: false,
+      desecrated: false,
+      crafted: false,
+      origin: originOfAffix(r, { modId: item.corruption }),
     });
   if (item.secondCorruption && (r.corrupted.has(item.secondCorruption) || r.corruptionUpgrade.has(item.secondCorruption)))
     affixes.push({
       ...describe({ modId: item.secondCorruption }),
       values: item.secondCorruptionValues,
+      fractured: false,
+      desecrated: false,
+      crafted: false,
+      origin: originOfAffix(r, { modId: item.secondCorruption }),
     });
   const availableAugments = [...r.augments]
     .filter((id) => r.c.data.base_items[id]?.release_state === "released")
@@ -254,10 +292,17 @@ function inspect(
     .map((modId) => describe({ modId }))
     .sort((a, b) => a.label.localeCompare(b.label));
 
+  const rating = rateItem(r, item, theme);
+  const proposals = proposeGoals(r, item, theme);
+  const clues = itemCraftingClues(r, item);
+
   return {
     kind: "inspect" as const,
     options,
     affixes,
+    rating,
+    proposals,
+    clues,
     tags: r.b.base.tags,
     magicOnly: r.magicOnly,
     canCatalyst: r.canCatalyst || r.jewel,
@@ -444,7 +489,23 @@ export function createBuilder(snapshot: Snapshot) {
         engineVersion: ODDS_ENGINE_VERSION,
       };
     }
-    if (data.kind === "inspect") return inspect(r, data.item, data.goal);
+    if (data.kind === "inspect")
+      return inspect(r, data.item, data.goal, data.theme);
+    if (data.kind === "inline-edit") {
+      return {
+        kind: "inline-edit" as const,
+        answer: answerAffixEdit(r, data.item, data.modId, data.ask),
+      };
+    }
+    if (data.kind === "apply-card-edit") {
+      return {
+        kind: "apply-card-edit" as const,
+        goal: buildObjectiveFromCardEdit(r, data.item, {
+          removeModIds: data.removeModIds,
+          addModIds: data.addModIds,
+        }),
+      };
+    }
     if (data.kind === "odds") {
       return {
         kind: "odds" as const,

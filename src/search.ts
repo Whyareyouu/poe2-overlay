@@ -267,6 +267,49 @@ function ranked(filters: Filter[]) {
     );
 }
 
+const MARKET_POOL = 20_000;
+const ENOUGH_LISTINGS = 5;
+
+// Rough per-filter hit probability on a rolled Rare, used to avoid sending
+// over-constrained queries that are statistically guaranteed to return 0 hits.
+export function estimateFilterChance(f: Filter): number {
+  if (f.group === "equipment_filters") return 0.3;
+  if (f.id === "pseudo.pseudo_total_elemental_resistance") {
+    const v = f.min ?? 0;
+    return v <= 30 ? 0.5 : v <= 60 ? 0.28 : v <= 90 ? 0.1 : 0.03;
+  }
+  if (f.id === "pseudo.pseudo_total_life" || f.id === "pseudo.pseudo_total_mana") {
+    return 0.26;
+  }
+  if (f.tag === "fractured") return 0.05;
+  if (f.tag === "desecrated") return 0.08;
+  const tier = Math.min(
+    ...(f.tiers ?? []).map((t) => Number(t.slice(1)) || Infinity),
+  );
+  if (Number.isFinite(tier)) {
+    if (tier === 1) return 0.06;
+    if (tier === 2) return 0.14;
+    if (tier === 3) return 0.2;
+    return 0.26;
+  }
+  const text = f.template ?? "";
+  if (
+    text.startsWith("# to level of all ") ||
+    text === "bow attacks fire # additional arrows" ||
+    text === "# to spirit"
+  ) {
+    return 0.06;
+  }
+  return 0.22;
+}
+
+export function isRareCombination(selected: Filter[]): boolean {
+  if (selected.length <= 2) return false;
+  let combined = 1;
+  for (const f of selected) combined *= estimateFilterChance(f);
+  return MARKET_POOL * combined < ENOUGH_LISTINGS;
+}
+
 export function similar(filters: Filter[], broad = true) {
   const selected: Filter[] = [];
   const category = filters.find((f) => f.id === "category");
@@ -277,6 +320,16 @@ export function similar(filters: Filter[], broad = true) {
     if (selected.some((f) => overlaps(f, filter))) continue;
     selected.push(filter);
     if (selected.length === 4) break;
+  }
+  // Probabilistic pre-filtering: if the selected combination is so rare that
+  // Trade would almost certainly return 0 listings, drop the weakest non-core
+  // stat filter before spending a search request.
+  while (selected.length > 2 && isRareCombination(selected)) {
+    const dropIdx = [...selected]
+      .reverse()
+      .findIndex((f) => f.group !== "equipment_filters");
+    if (dropIdx < 0) break;
+    selected.splice(selected.length - 1 - dropIdx, 1);
   }
   // One common stat alone is not enough to compare unrelated bases.
   const byClass = selected.length >= 2 && !!category;

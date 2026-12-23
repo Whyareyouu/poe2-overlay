@@ -71,12 +71,20 @@ function comparableCost(p: CraftPlan): number {
   return p.cost.expectedTotalCost;
 }
 
-function rankingCost(p: CraftPlan): number {
+function effortPenalty(p: CraftPlan, effortPerStep = 0.25, fetchPerRestart = 1.0): number {
+  const steps = Number.isFinite(p.expectedSteps) ? p.expectedSteps : 0;
+  const attempts =
+    p.attemptSuccess > 0 && p.restartsAllowed ? 1 / p.attemptSuccess : 1;
+  return steps * attempts * effortPerStep + Math.max(0, attempts - 1) * fetchPerRestart;
+}
+
+function rankingCost(p: CraftPlan, includeEffort = false): number {
+  const extra = includeEffort ? effortPenalty(p) : 0;
   if (p.cost.complete && p.cost.expectedTotalCost !== null) {
-    return p.cost.expectedTotalCost;
+    return p.cost.expectedTotalCost + extra;
   }
   if (hasCurrencyOnlyCost(p) && p.cost.expectedTotalCost !== null) {
-    return p.cost.expectedTotalCost;
+    return p.cost.expectedTotalCost + extra;
   }
   return Infinity;
 }
@@ -277,7 +285,10 @@ export function compareStrategies(
     : currencyPricedAchieving.length
       ? currencyPricedAchieving
       : pool;
-  const costFn = pricedAchieving.length ? comparableCost : rankingCost;
+  const costFn = (p: CraftPlan) =>
+    pricedAchieving.length
+      ? comparableCost(p) + effortPenalty(p)
+      : rankingCost(p, true);
   const costs = comparableForBalance
     .map((i) => costFn(plans[i]))
     .filter(Number.isFinite);

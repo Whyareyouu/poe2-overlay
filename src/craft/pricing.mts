@@ -14,6 +14,10 @@ export const priceSheetSchema = z.strictObject({
   }),
   // Market prices in Exalted Orb, keyed by catalog item name or ID.
   market: z.record(z.string(), z.number().nonnegative()).default({}),
+  // Optional hourly trade volume (from GGG Currency Exchange) keyed by tail ID or name.
+  volumes: z.record(z.string(), z.number().nonnegative()).optional(),
+  // Price source tag ("ggg+scout", "scout", "ggg").
+  priceSource: z.string().optional(),
   // Manual user overrides in Exalted Orb, keyed by catalog item ID or name.
   manual: z.record(z.string(), z.number().nonnegative()).default({}),
   // Optional price of a replacement base in Exalted Orb.
@@ -28,11 +32,14 @@ export type CostBreakdown = {
   knownCost: number;
   missingItems: string[];
   complete: boolean;
+  /** Minimum hourly trade volume across priced consumables (undefined if unknown). */
+  thinVolume?: number;
   items: Array<{
     id: string;
     name: string;
     quantity: number;
     unitPrice: number | null;
+    volume?: number;
     source: "manual" | "market" | "missing";
   }>;
 };
@@ -53,9 +60,20 @@ export function priceSheetFromBook(
     divine: book?.Rates?.divine ?? 100,
   };
   const market: Record<string, number> = {};
+  const volumes: Record<string, number> = {};
   if (book?.Prices) {
     for (const [k, v] of Object.entries(book.Prices)) {
       if (typeof v === "number" && Number.isFinite(v) && v > 0) market[k] = v;
+    }
+  }
+  if (book?.ExchangePrices) {
+    for (const [tailId, q] of Object.entries(book.ExchangePrices)) {
+      if (typeof q?.Price === "number" && Number.isFinite(q.Price) && q.Price > 0) {
+        if (q.Volume >= 30 || !(tailId in market)) market[tailId] = q.Price;
+        if (typeof q.Volume === "number" && Number.isFinite(q.Volume) && q.Volume >= 0) {
+          volumes[tailId] = q.Volume;
+        }
+      }
     }
   }
   // Exalted Orb itself is the base accounting unit (1 Exalted = 1).
@@ -72,6 +90,8 @@ export function priceSheetFromBook(
     unit: overrides.unit ?? "Auto",
     rates,
     market,
+    ...(Object.keys(volumes).length ? { volumes } : {}),
+    ...(book?.ExchangeSource ? { priceSource: book.ExchangeSource } : {}),
     manual: { ...(overrides.manual ?? {}) },
     basePrice: overrides.basePrice,
     missSalvage: overrides.missSalvage,
@@ -109,28 +129,30 @@ export function lookupPrice(
   sheet: PriceSheet,
   id: string,
   name: string,
-): { price: number | null; source: "manual" | "market" | "missing" } {
-  for (const key of [id, name]) {
+): { price: number | null; volume?: number; source: "manual" | "market" | "missing" } {
+  const tailId = id.includes("/") ? id.slice(id.lastIndexOf("/") + 1) : id;
+  const vol = sheet.volumes?.[tailId] ?? sheet.volumes?.[id] ?? sheet.volumes?.[name];
+  for (const key of [id, tailId, name]) {
     const manual = sheet.manual[key];
     if (typeof manual === "number" && Number.isFinite(manual) && manual >= 0)
       return { price: manual, source: "manual" };
   }
   const manualNorm = normalizedTable(sheet.manual);
-  for (const key of [id, name]) {
+  for (const key of [id, tailId, name]) {
     const manual = manualNorm.get(normalizePriceKey(key));
     if (typeof manual === "number" && Number.isFinite(manual) && manual >= 0)
       return { price: manual, source: "manual" };
   }
-  for (const key of [id, name]) {
+  for (const key of [id, tailId, name]) {
     const market = sheet.market[key];
     if (typeof market === "number" && Number.isFinite(market) && market > 0)
-      return { price: market, source: "market" };
+      return { price: market, volume: vol, source: "market" };
   }
   const marketNorm = normalizedTable(sheet.market);
-  for (const key of [id, name]) {
+  for (const key of [id, tailId, name]) {
     const market = marketNorm.get(normalizePriceKey(key));
     if (typeof market === "number" && Number.isFinite(market) && market > 0)
-      return { price: market, source: "market" };
+      return { price: market, volume: vol, source: "market" };
   }
   return { price: null, source: "missing" };
 }
@@ -143,6 +165,7 @@ export function actionCost(
   const counts = new Map<string, number>();
   for (const id of consumables) counts.set(id, (counts.get(id) ?? 0) + 1);
   let knownCost = 0;
+  let thinVolume = Infinity;
   const missingItems: string[] = [];
   const items: CostBreakdown["items"] = [];
   for (const [id, quantity] of counts) {
@@ -152,12 +175,16 @@ export function actionCost(
       missingItems.push(name);
     } else {
       knownCost += found.price * quantity;
+      if (found.volume !== undefined && found.volume < thinVolume) {
+        thinVolume = found.volume;
+      }
     }
     items.push({
       id,
       name,
       quantity,
       unitPrice: found.price,
+      ...(found.volume !== undefined ? { volume: found.volume } : {}),
       source: found.source,
     });
   }
@@ -165,6 +192,7 @@ export function actionCost(
     knownCost,
     missingItems,
     complete: missingItems.length === 0,
+    ...(Number.isFinite(thinVolume) ? { thinVolume } : {}),
     items,
   };
 }

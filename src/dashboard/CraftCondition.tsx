@@ -517,8 +517,29 @@ function ConditionForm({
                     {fam.tiers.length === 1 && issue(lead) && (
                       <small className="neg">{issue(lead)}</small>
                     )}
+                    {!issue(lead) && lead.reachWhy && (
+                      <small
+                        className={
+                          lead.reachState === "never"
+                            ? "neg"
+                            : lead.reachState === "have"
+                              ? "pos"
+                              : "muted"
+                        }
+                      >
+                        {lead.reachWhy}
+                      </small>
+                    )}
                   </span>
-                  {inGoal && <span className="pos small">В цели</span>}
+                  {inGoal ? (
+                    <span className="pos small">В цели</span>
+                  ) : lead.reachState === "have" ? (
+                    <span className="pos tiny">Есть</span>
+                  ) : lead.reachState === "later" ? (
+                    <span className="muted tiny">Позже</span>
+                  ) : lead.reachState === "never" ? (
+                    <span className="neg tiny">Нельзя</span>
+                  ) : null}
                 </button>
               );
             })}

@@ -1,5 +1,17 @@
 import type { TradeResult } from "../src/listings";
 import type { tradeQuery } from "../src/item";
+import {
+  FETCH_SEED,
+  SEARCH_SEED,
+  askedWait,
+  learnHeaders,
+  loadPersistedLimits,
+  othersSearching,
+  readyAt,
+  savePersistedLimits,
+  spendSlot,
+  type RateLimits,
+} from "./trade-limits";
 
 const api = "https://www.pathofexile.com/api/trade2/";
 const validId = (id: unknown): id is string =>
@@ -7,9 +19,20 @@ const validId = (id: unknown): id is string =>
 
 export class TradeClient {
   private cache = new Map<string, TradeResult>();
-  private blocked = { search: 0, fetch: 0 };
-  private recent: number[] = [];
+  private limits: { search: RateLimits; fetch: RateLimits };
+  private persistPath?: string;
   private active?: AbortController;
+
+  constructor(persistPath?: string) {
+    this.persistPath = persistPath;
+    this.limits = persistPath
+      ? loadPersistedLimits(persistPath)
+      : { search: SEARCH_SEED(), fetch: FETCH_SEED() };
+  }
+
+  private persist() {
+    if (this.persistPath) savePersistedLimits(this.persistPath, this.limits);
+  }
 
   cancel() {
     this.active?.abort();
@@ -21,29 +44,20 @@ export class TradeClient {
     cancelled: AbortSignal,
     body?: string,
   ) {
-    const wait = () =>
-      Error(
-        "Лимит Trade. Повторите через " +
-          Math.max(1, Math.ceil((this.blocked[kind] - Date.now()) / 1000)) +
-          " с.",
-      );
-    if (this.blocked[kind] > Date.now()) throw wait();
-    if (kind === "search") {
-      const now = Date.now();
-      this.recent = this.recent.filter((t) => now - t < 300000);
-      for (const [limit, ms] of [
-        [4, 10000],
-        [14, 60000],
-        [28, 300000],
-      ]) {
-        const until = (this.recent.at(-limit) ?? 0) + ms;
-        if (until > now) {
-          this.blocked.search = until;
-          throw wait();
-        }
-      }
-      this.recent.push(now);
-    }
+    const now = Date.now();
+    const waitError = (until: number) => {
+      const sec = Math.max(1, Math.ceil((until - Date.now()) / 1000));
+      const shared = othersSearching(this.limits[kind], Date.now())
+        ? " (общий лимит IP с браузером или другой программой)"
+        : "";
+      return Error(`Лимит Trade${shared}. Повторите через ${sec} с.`);
+    };
+    const nextReady = readyAt(this.limits[kind], now);
+    if (nextReady > now) throw waitError(nextReady);
+
+    this.limits[kind] = spendSlot(this.limits[kind], now);
+    this.persist();
+
     // A slow search must not consume the timeout for fetching its listings.
     const signal = AbortSignal.any([cancelled, AbortSignal.timeout(12000)]);
     const res = await fetch(api + kind + "/" + path, {
@@ -63,30 +77,19 @@ export class TradeClient {
       throw Error("Нет связи с Trade. Попробуйте позже.");
     });
     const h = res.headers;
-    for (const rule of (h.get("X-Rate-Limit-Rules") || "").split(",")) {
-      if (!rule.trim()) continue;
-      const name = "X-Rate-Limit-" + rule.trim();
-      const limits = h.get(name)?.split(",") ?? [];
-      h.get(name + "-State")
-        ?.split(",")
-        .forEach((state, i) => {
-          const [used, seconds, penalty] = state.split(":").map(Number);
-          const limit = Number(limits[i]?.split(":")[0]);
-          const delay = penalty || (used >= limit - 1 ? seconds : 0);
-          if (delay > 0)
-            this.blocked[kind] = Math.max(
-              this.blocked[kind],
-              Date.now() + delay * 1000,
-            );
-        });
-    }
+    const after = Date.now();
+    this.limits[kind] = learnHeaders(
+      this.limits[kind],
+      (name) => h.get(name),
+      after,
+    );
     if (res.status === 429) {
-      this.blocked[kind] = Math.max(
-        this.blocked[kind],
-        Date.now() + (Number(h.get("retry-after")) || 60) * 1000,
-      );
-      throw wait();
+      const pause = askedWait(h.get("retry-after"), after) + 5000;
+      this.limits[kind].until = Math.max(this.limits[kind].until, after + pause);
+      this.persist();
+      throw waitError(this.limits[kind].until);
     }
+    this.persist();
     if (res.status === 400)
       throw Error("Trade отклонил фильтры. Уберите часть условий.");
     if (

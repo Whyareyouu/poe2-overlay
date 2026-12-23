@@ -71,8 +71,8 @@ type hotkeys struct {
 	gameActive   bool
 	copying      atomic.Bool
 	buttons      uint8
-	keys         [3]chord
-	bound        [3]bool
+	keys         [4]chord
+	bound        [4]bool
 	last         win.HWND
 	scanSerial   int
 	generation   atomic.Uint64
@@ -89,7 +89,7 @@ func (h *hotkeys) release() {
 }
 func (h *hotkeys) bind() error {
 	var conflicts []error
-	names := [3]string{"проверки предмета", "сканирования наград", "обновления крафта"}
+	names := [4]string{"проверки предмета", "сканирования наград", "обновления крафта", "проверки стеша и инвентаря"}
 	for i, k := range h.keys {
 		if k.key == 0 {
 			continue
@@ -102,7 +102,7 @@ func (h *hotkeys) bind() error {
 	}
 	return errors.Join(conflicts...)
 }
-func (h *hotkeys) configure(a, b, c string) error {
+func (h *hotkeys) configure(a, b, c, d string) error {
 	x, e := parse(a)
 	if e != nil {
 		return e
@@ -115,12 +115,16 @@ func (h *hotkeys) configure(a, b, c string) error {
 	if e != nil {
 		return e
 	}
-	if x == y || x == z || y == z {
+	w, e := parse(d)
+	if e != nil {
+		return e
+	}
+	if x == y || x == z || x == w || y == z || y == w || z == w {
 		return errors.New("комбинации совпадают")
 	}
 	prev := h.keys
 	h.release()
-	h.keys = [3]chord{x, y, z}
+	h.keys = [4]chord{x, y, z, w}
 	err := h.bind()
 	h.release()
 	if err != nil && prev[0].key != 0 {
@@ -211,12 +215,12 @@ func (h *hotkeys) checkDismiss() {
 	}
 }
 
-func (h *hotkeys) captureScan(b bounds, scanID int) {
+func (h *hotkeys) captureScan(b bounds, scanID int, mode string) {
 	w := win.GetForegroundWindow()
 	ticket := h.generation.Load()
 	img, err := screenshot.CaptureRect(image.Rect(b.X, b.Y, b.X+b.Width, b.Y+b.Height))
 	if err != nil {
-		emit("scan", 0, map[string]any{"scanId": scanID}, err)
+		emit("scan", 0, map[string]any{"scanId": scanID, "mode": mode}, err)
 		return
 	}
 	go func() {
@@ -225,7 +229,7 @@ func (h *hotkeys) captureScan(b bounds, scanID int) {
 		e := enc.Encode(&buf, img)
 		encoded := base64.StdEncoding.EncodeToString(buf.Bytes())
 		if ticket == h.generation.Load() && (w == win.GetForegroundWindow() || game(win.GetForegroundWindow())) {
-			emit("scan", 0, map[string]any{"bounds": b, "image": encoded, "scanId": scanID}, e)
+			emit("scan", 0, map[string]any{"bounds": b, "image": encoded, "scanId": scanID, "mode": mode}, e)
 		}
 	}()
 }
@@ -253,7 +257,7 @@ func (h *hotkeys) tick() {
 		}
 		if active && h.keys[0].key != 0 {
 			err := h.bind()
-			fmt.Fprintf(os.Stderr, "PoE 2: проверка=%t, сканирование=%t, крафт=%t\n", h.bound[0], h.bound[1], h.bound[2])
+			fmt.Fprintf(os.Stderr, "PoE 2: проверка=%t, сканирование=%t, крафт=%t, стеш=%t\n", h.bound[0], h.bound[1], h.bound[2], h.bound[3])
 			if err != nil {
 				emit("warning", 0, nil, err)
 			}
@@ -261,7 +265,7 @@ func (h *hotkeys) tick() {
 	}
 	var msg win.MSG
 	for win.PeekMessage(&msg, 0, 0, 0, 1) {
-		if msg.Message != 0x0312 || msg.WParam < 1 || msg.WParam > 3 || !h.bound[msg.WParam-1] || w != win.GetForegroundWindow() {
+		if msg.Message != 0x0312 || msg.WParam < 1 || msg.WParam > 4 || !h.bound[msg.WParam-1] || w != win.GetForegroundWindow() {
 			continue
 		}
 		b, ok := geometry(w)
@@ -287,16 +291,20 @@ func (h *hotkeys) tick() {
 					emit("item", 0, map[string]any{"bounds": b, "text": text}, err)
 				}
 			}()
-		case 2:
+		case 2, 4:
 			h.generation.Add(1)
 			h.scanSerial++
 			scanID := h.scanSerial
+			mode := "rewards"
+			if msg.WParam == 4 {
+				mode = "inventory"
+			}
 			if h.craftVisible || h.visible {
 				// Let Electron hide any visible overlay (previous scan badges, item card, or pinned craft card)
 				// BEFORE capturing the screen!
-				emit("scan-prepare", 0, map[string]any{"bounds": b, "scanId": scanID}, nil)
+				emit("scan-prepare", 0, map[string]any{"bounds": b, "scanId": scanID, "mode": mode}, nil)
 			} else {
-				h.captureScan(b, scanID)
+				h.captureScan(b, scanID, mode)
 			}
 		case 3:
 			// Craft update hotkey: single manual copy, independent of temporary item price card.
